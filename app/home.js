@@ -12,13 +12,13 @@ const ICON = {
   leaf: '<path d="M5 19C3 9 10 4 20 4c0 10-5 17-15 15zM5 19c3-5 6-7.500 10-9.500"/>', truck: '<path d="M2 6h12v11H2zM14 10h4l4 4v3h-8"/><circle cx="7" cy="18" r="2"/><circle cx="17.500" cy="18" r="2"/>'
 };
 const icon = n => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICON[n] || ICON.building) + '</svg>';
-const badge = c => '<div class="badge">' + icon(c.icon) + '<span>' + esc(c.code) + '</span></div>';
-let user = null, companies = [], last = {}, users = null, busy = false;
+const badge = c => logos[c.code] ? '<div class="badge pic"><img src="' + esc(logos[c.code]) + '" alt=""><span>' + esc(c.code) + '</span></div>' : '<div class="badge">' + icon(c.icon) + '<span>' + esc(c.code) + '</span></div>';
+let user = null, companies = [], last = {}, logos = {}, users = null, busy = false;
 
 /* ---------- الميزان ---------- */
 const stateOf = (c, b) => { const l = last[c.code + '-' + b.id]; return !l || !l.cut ? 'idle' : l.odd ? 'tilt' : l.left === 0 ? 'even' : l.left > 0 ? 'tilt' : 'even'; };
 const beam = s => '<svg class="beam ' + s + '" viewBox="0 0 46 32" aria-hidden="true"><rect class="a" x="1" y="3" width="44" height="6" rx="1.7"/><rect class="b" x="1" y="13" width="44" height="6" rx="1.7"/><path class="c" d="M23 21.500l6.500 9h-13z"/></svg>';
-const say = (c, b) => { const l = last[c.code + '-' + b.id]; return !l || !l.cut ? 'لم تبدأ المطابقة بعد' : l.odd ? 'حتى ' + day(l.cut) + '، وفيه فرق غير معروف السبب: <span class="num">' + (l.odd / 1000).toLocaleString('en-US', { minimumFractionDigits: 3 }) + '</span>' : l.left === 0 ? 'مطابق حتى ' + day(l.cut) : l.left > 0 ? 'مطابق حتى ' + day(l.cut) + '، ما عدا ' + count(l.left, 'بنداً واحداً', 'بندين', 'بنود', 'بنداً') : 'آخر مطابقة حتى ' + day(l.cut); };
+const say = (c, b) => { const l = last[c.code + '-' + b.id]; return !l || !l.cut ? 'لم تبدأ المطابقة بعد' : l.odd ? 'حتى ' + day(l.cut) + '، وفيه فرق غير معروف السبب: <span class="num">' + (Number(l.odd) / 1000).toLocaleString('en-US', { minimumFractionDigits: 3 }) + '</span>' : l.left === 0 ? 'مطابق حتى ' + day(l.cut) : l.left > 0 ? 'مطابق حتى ' + day(l.cut) + '، ما عدا ' + count(Number(l.left), 'بنداً واحداً', 'بندين', 'بنود', 'بنداً') : 'آخر مطابقة حتى ' + day(l.cut); };
 
 /* ---------- نوافذ ---------- */
 function toast(t) { const o = $('.toast'); if (o) o.remove(); const e = document.createElement('div'); e.className = 'toast'; e.setAttribute('role', 'status'); e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 4500); }
@@ -39,7 +39,7 @@ function gate(kind, msg) {
   document.body.classList.add('out'); top.hidden = true;
   const pin = kind === 'pin';
   app.innerHTML = '<div class="gate"><form><div class="logo"><img src="icons/mark.svg" alt=""><div><b>قسطاس</b><span>مطابقة الحسابات البنكية</span></div></div>' + (kind === 'setup' ? '<h2>لم تُربط قاعدة البيانات بعد</h2><p>أكمل خطوات الربط الموجودة في ملف README داخل المشروع.</p>' :
-    pin ? '<h2>اختر رمزك السري</h2><p class="sub">الرمز الحالي أعطتك إياه الإدارة. اختر رمزاً لا يعرفه غيرك.</p>' + field('الرمز الحالي', 'old', 'type="password" autocomplete="current-password" required dir="ltr"') + field('الرمز الجديد', 'p', 'type="password" autocomplete="new-password" minlength="6" required dir="ltr"', '6 خانات أو أكثر') + field('أعد كتابة الرمز الجديد', 'p2', 'type="password" autocomplete="new-password" required dir="ltr"') :
+    pin ? '<h2>اختر رمزك السري</h2><p class="sub">الرمز الحالي أعطتك إياه الإدارة. اختر رمزاً لا يعرفه غيرك.</p>' + field('الرمز الحالي', 'old', 'type="password" autocomplete="current-password" required dir="ltr"') + field('الرمز الجديد', 'p', 'type="password" autocomplete="new-password" minlength="8" required dir="ltr"', '8 خانات أو أكثر، والأفضل حروف وأرقام معاً') + field('أعد كتابة الرمز الجديد', 'p2', 'type="password" autocomplete="new-password" required dir="ltr"') :
       field('اسم المستخدم', 'u', 'autocomplete="username" autocapitalize="none" spellcheck="false" required dir="ltr"') + field('الرمز السري', 'p', 'type="password" autocomplete="current-password" required dir="ltr"')) +
     '<div class="err" role="alert"' + (msg ? '' : ' hidden') + '>' + esc(msg || '') + '</div>' + (kind === 'setup' ? '' : '<button class="btn main">' + (pin ? 'حفظ الرمز' : 'دخول') + '</button>') + '</form></div>';
   const f = $('.gate form'), err = f.querySelector('.err'), go = f.querySelector('.main');
@@ -55,7 +55,7 @@ function gate(kind, msg) {
   const i = f.querySelector('input'); if (i) i.focus();
 }
 async function load() {
-  try { const r = await Api.call('home'); user = r.user; companies = r.companies; last = r.last; document.body.classList.remove('out'); render(); }
+  try { const r = await Api.call('home'); user = r.user; companies = r.companies; last = r.last; logos = r.logos || {}; document.body.classList.remove('out'); render(); }
   catch (e) { if (e.code === 'must') gate('pin'); else if (e.code === 'setup') gate('setup'); else if (e.code === 'auth') gate('login'); else { document.body.classList.remove('out'); app.innerHTML = '<div class="empty"><p>' + esc(e.message) + '</p><p class="gap"><button class="btn main" data-a="load">إعادة المحاولة</button></p></div>'; } }
 }
 
@@ -88,7 +88,7 @@ async function people() {
 function userForm(u) {
   const x = u || { level: 'work', companies: [] };
   const d = form(u ? 'تعديل ' + u.name : 'إضافة مستخدم', field('اسم الموظف', 'name', 'required maxlength="60" value="' + esc(x.name || '') + '"') + (u ? '' : field('اسم المستخدم', 'u', 'required dir="ltr" autocapitalize="none" autocomplete="off" pattern="[A-Za-z0-9._\\-]{2,30}"', 'حروف إنجليزية أو أرقام دون مسافات')) +
-    field(u ? 'رمز جديد' : 'الرمز السري', 'p', (u ? '' : 'required ') + 'dir="ltr" autocomplete="off" minlength="6"', u ? 'اتركه فارغاً إن لم ترد تغييره' : '6 خانات أو أكثر. سيُطلب من الموظف تغييره عند أول دخول') +
+    field(u ? 'رمز جديد' : 'الرمز السري', 'p', (u ? '' : 'required ') + 'dir="ltr" autocomplete="off" minlength="8"', u ? 'اتركه فارغاً إن لم ترد تغييره' : '8 خانات أو أكثر. سيُطلب من الموظف تغييره عند أول دخول') +
     '<label class="f">الصلاحية<select name="level">' + Object.keys(LEVEL).map(k => '<option value="' + k + '"' + (x.level === k ? ' selected' : '') + '>' + LEVEL[k][0] + '</option>').join('') + '</select><small data-lv></small></label><fieldset data-co><legend>الشركات المسموحة</legend><div class="checks">' + companies.map(c => '<label><input type="checkbox" name="co" value="' + esc(c.code) + '"' + (x.companies.includes(c.code) ? ' checked' : '') + '>' + esc(c.name) + '</label>').join('') + '</div></fieldset>' +
     (u && u.u !== user.u ? '<fieldset><label style="display:flex;gap:10px"><input type="checkbox" name="off"' + (u.off ? ' checked' : '') + '>إيقاف الحساب، ويخرج فوراً من كل أجهزته</label></fieldset>' : ''), u ? 'حفظ التعديل' : 'إضافة المستخدم', async v => {
     const lv = v.get('level'), co = v.getAll('co'); if (lv !== 'admin' && !co.length) throw oops('حدد شركة واحدة على الأقل');
@@ -97,12 +97,18 @@ function userForm(u) {
   });
   const s = d.querySelector('select'), show = () => { d.querySelector('[data-lv]').textContent = LEVEL[s.value][1]; d.querySelector('[data-co]').hidden = s.value === 'admin'; }; s.onchange = show; show();
 }
+/* يصغّر الصورة قبل حفظها، ويعيد رسمها فلا يبقى فيها إلا الصورة */
+async function shrink(file) {
+  let b; try { b = await createImageBitmap(file); } catch (e) { throw oops('تعذّر فتح الصورة. اختر ملف PNG أو JPG'); }
+  for (let k = Math.min(1, 220 / b.width, 160 / b.height); ; k *= 0.8) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(b.width * k)); c.height = Math.max(1, Math.round(b.height * k)); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); const u = c.toDataURL('image/png'); if (u.length <= 45000) return u; }
+}
 const saveCos = async L => { companies = (await Api.call('saveCompanies', { companies: L })).companies; render(); };
 function coForm(c) {
   form(c ? 'تعديل ' + c.name : 'إضافة شركة', field('اسم الشركة', 'name', 'required maxlength="60" value="' + esc(c ? c.name : '') + '"') + field('الاسم الكامل أو الوصف', 'full', 'maxlength="100" value="' + esc(c ? c.full : '') + '"') + (c ? '' : field('رمز الشركة', 'code', 'required dir="ltr" pattern="[A-Za-z0-9]{2,5}" maxlength="5"', 'من حرفين إلى 5 بالإنجليزية، مثل NS. لا يتغير بعد الإضافة')) +
-    '<fieldset><legend>الشكل</legend><div class="icons">' + Object.keys(ICON).map(k => '<label><input type="radio" name="icon" value="' + k + '"' + ((c ? c.icon : 'shop') === k ? ' checked' : '') + ' aria-label="' + k + '"><span class="badge">' + icon(k) + '</span></label>').join('') + '</div></fieldset>', c ? 'حفظ التعديل' : 'إضافة الشركة', async v => {
-    const o = { name: v.get('name'), full: v.get('full'), icon: v.get('icon') };
+    '<label class="f">لوجو الشركة<input type="file" name="logo" accept="image/png,image/jpeg,image/webp"><small>صورة PNG أو JPG. يُحفظ في قاعدتك الخاصة</small></label>' + (c && logos[c.code] ? '<label class="rm"><input type="checkbox" name="nologo">حذف اللوجو الحالي</label>' : '') + '<fieldset><legend>أو اختر رسماً بدل اللوجو</legend><div class="icons">' + Object.keys(ICON).map(k => '<label><input type="radio" name="icon" value="' + k + '"' + ((c ? c.icon : 'shop') === k ? ' checked' : '') + ' aria-label="' + k + '"><span class="badge">' + icon(k) + '</span></label>').join('') + '</div></fieldset>', c ? 'حفظ التعديل' : 'إضافة الشركة', async v => {
+    const o = { name: v.get('name'), full: v.get('full'), icon: v.get('icon') }, file = v.get('logo'), code = c ? c.code : v.get('code').toUpperCase(), img = file && file.size ? await shrink(file) : v.get('nologo') ? '' : null;
     await saveCos(c ? companies.map(x => (x.code === c.code ? Object.assign({}, x, o) : x)) : companies.concat(Object.assign({ code: v.get('code').toUpperCase(), banks: [{ id: 'muscat', name: 'بنك مسقط' }, { id: 'dhofar', name: 'بنك ظفار' }] }, o)));
+    if (img !== null) { await Api.call('saveLogo', { co: code, img }); logos[code] = img; render(); }
     toast(c ? 'حُفظ التعديل' : 'أُضيفت الشركة ومعها بنك مسقط وبنك ظفار');
   });
 }
@@ -122,7 +128,7 @@ document.addEventListener('click', async e => {
     case 'bank': bankForm(c); break;
     case 'user': userForm(t.dataset.u && users.find(u => u.u === t.dataset.u)); break;
     case 'pin': gate('pin'); break;
-    case 'out': busy = true; await Api.call('logout').catch(() => {}); Api.keep(null); user = users = null; companies = []; last = {}; busy = false; history.replaceState(null, '', './'); gate('login'); break;
+    case 'out': busy = true; await Api.call('logout').catch(() => {}); Api.keep(null); user = users = null; companies = []; last = {}; logos = {}; busy = false; history.replaceState(null, '', './'); gate('login'); break;
   }
 });
 addEventListener('hashchange', () => { if (user) { render(); scrollTo(0, 0); } });

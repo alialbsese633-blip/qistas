@@ -33,6 +33,9 @@ a.firm:hover{border-color:var(--bank)}
 a.acct:hover{border-color:var(--bank)}.acct .beam{width:78px;height:54px;margin-top:6px}.acct h3{font-size:19px;font-weight:600}.acct p{color:var(--mute)}.acct .say{color:var(--ink);font-weight:500}
 .acct.add{border-style:dashed;background:none;align-items:center;justify-content:center;color:var(--bank);font-weight:600;font-size:16px}
 
+.badge.pic{background:#fff;border:1px solid var(--line);width:92px;height:74px;gap:3px}.badge.pic img{max-width:78px;max-height:46px;object-fit:contain}.badge.pic span{color:var(--mute);font-size:11.5px}
+label.rm{display:flex;gap:10px;margin-top:8px}
+
 /* المستخدمون */
 .checks{display:grid;gap:4px;border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-top:4px;max-height:190px;overflow:auto}.checks label{display:flex;gap:10px;align-items:flex-start;font-weight:400}
 fieldset{border:0;margin:14px 0 0;padding:0}legend{font-weight:500;padding:0}
