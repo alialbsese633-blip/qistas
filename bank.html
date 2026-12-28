@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#112543">
+<meta name="robots" content="noindex">
+<title>مطابقة | قسطاس</title>
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app/style.css">
+<link rel="stylesheet" href="app/home.css">
+</head>
+<body>
+<header class="top"><a class="brand" id="home" href="./" aria-label="الرجوع إلى الشركة"><img src="icons/mark.svg" alt=""><b>قسطاس</b></a><div><h1 id="title">مطابقة</h1><p id="where"></p></div><div class="acts" id="acts"></div><span class="sync" id="sync" role="status"></span></header>
+<main id="app"><p class="empty">جارٍ فتح سجل المطابقات</p></main>
+<script src="config.js"></script>
+<script src="app/api.js"></script>
+<script>
+(async function () {
+  const q = new URLSearchParams(location.search), co = q.get('c'), bank = q.get('b'), app = document.getElementById('app');
+  const say = (t, href, label) => { app.innerHTML = '<div class="empty"><p></p><p class="gap"><a class="btn main"></a></p></div>'; app.querySelector('p').textContent = t; const a = app.querySelector('a'); a.textContent = label; a.href = href; };
+  try {
+    const home = await Api.call('home'), c = home.companies.find(x => x.code === co), b = c && c.banks.find(x => x.id === bank);
+    if (!b) return say('هذا الحساب غير موجود، أو صلاحيتك لا تشمله', './', 'الصفحة الرئيسية');
+    window.CTX = { co, bank, name: b.name, coName: c.name, full: c.full };
+    document.getElementById('title').textContent = 'مطابقة ' + b.name + '، ' + c.name; document.title = b.name + ' ' + c.name + ' | قسطاس'; document.getElementById('home').href = './#c/' + encodeURIComponent(co);
+    for (const f of ['engine', 'store', 'sheet', 'app']) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'app/' + f + '.js'; s.onload = ok; s.onerror = () => no(new Error('تعذّر تحميل الصفحة. أعد المحاولة')); document.head.appendChild(s); });
+  } catch (e) { const out = e.code === 'auth' || e.code === 'must' || e.code === 'setup'; say(e.message, out ? './' : location.href, out ? 'الصفحة الرئيسية' : 'إعادة المحاولة'); }
+})();
+</script>
+</body>
+</html>
