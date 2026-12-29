@@ -305,7 +305,8 @@ function match(A, B, opt) {
   const POOL = /مصاريف|مصروفات|تصفيه جاري/;
   function pooled() {
     const seen = new Set(), P0 = all.filter(r => free(r) && r.net && has(r, POOL) && !has(r, /قبض|ايداع/));
-    P0.forEach(r => { const k = r.side + r.cur + month(r); if (seen.has(k)) return; seen.add(k); const m = month(r), sign = Math.sign(r.net), V = sides[1 - r.side].filter(x => free(x) && x.net * sign < 0 && x.cur === r.cur && month(x) === m), odd = V.filter(x => has(x, /قبض|ايداع/) && !has(x, SPEND)); odd.forEach(x => V.splice(V.indexOf(x), 1)); if (V.length < 5) return;
+    P0.forEach(r => { const k = r.side + r.cur + month(r); if (seen.has(k)) return; seen.add(k); const m = month(r), sign = Math.sign(r.net), V = sides[1 - r.side].filter(x => free(x) && x.net * sign < 0 && x.cur === r.cur && month(x) === m), top = Math.abs(total(P0.filter(x => free(x) && x.side === r.side && x.cur === r.cur && month(x) === m && x.net * sign > 0))), odd = V.filter(x => (has(x, /قبض|ايداع|حوال/) && !has(x, SPEND)) || Math.abs(x.net) > top); // حوالة معلّقة أو مبلغ أكبر من القيد المجمع كله: ليس من تفصيله
+      odd.forEach(x => V.splice(V.indexOf(x), 1)); if (V.length < 5) return;
       const mid = V.map(x => Math.abs(x.net)).sort((x, y) => x - y)[V.length >> 1], P = P0.filter(x => free(x) && x.side === r.side && x.cur === r.cur && month(x) === m && x.net * sign > 0 && Math.abs(x.net) > mid * 5); if (!P.length) return;
       // المقاطع المتصلة: سندات متتالية تساوي كل قيد مجمع، تبدأ من أول الشهر ولا تترك فراغاً
       const D = new Map(); V.forEach(x => { const q = x.date + '|' + x.doc; (D.get(q) || D.set(q, []).get(q)).push(x); }); const docs = Array.from(D.values()).sort((x, y) => x[0].date - y[0].date || (+x[0].tail || 0) - (+y[0].tail || 0) || order(x[0], y[0]));
