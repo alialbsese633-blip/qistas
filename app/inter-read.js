@@ -1,0 +1,208 @@
+/* قراءة كشوف الجواري بين شركتين في قسطاس. منطق خالص بلا واجهة.
+   المبالغ أعداد صحيحة بالأجزاء من ألف، والصافي = المدين − الدائن.
+   القاعدة: لا يُحذف سطر بصمت. كل سطر في الملف إما حركة، أو سطر إجمالي، أو سطر فارغ، أو مشكلة تُعرض برقمها وتوقف المطابقة. */
+(function (root) {
+'use strict';
+const DAY = 86400000, AR = '٠١٢٣٤٥٦٧٨٩', FA = '۰۱۲۳۴۵۶۷۸۹';
+const digits = s => s.replace(/[٠-٩]/g, d => AR.indexOf(d)).replace(/[۰-۹]/g, d => FA.indexOf(d));
+const plain = v => digits(String(v == null ? '' : v)).replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/[\s\u00a0]+/g, ' ').trim();
+/* توحيد الحروف للمقارنة فقط. النص المعروض يبقى كما كتبه المحاسب */
+const norm = v => plain(v).toLowerCase().replace(/[\u064b-\u065f\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+const day = (y, m, d) => Math.round(Date.UTC(y, m - 1, d) / DAY);
+const iso = n => new Date(n * DAY).toISOString().slice(0, 10);
+const fmtDay = n => iso(n).split('-').reverse().join('/');
+const money = n => (n / 1000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+function fail(msg) { const e = new Error(msg); e.user = true; throw e; }
+
+/* ---------- العملات ---------- */
+const CURRENCIES = [
+  { code: 'YER', name: 'يمني', dec: 2, alias: ['yemeni rial', 'yemen rial', 'yer', 'يمني', 'ريال يمني'] },
+  { code: 'USD', name: 'دولار', dec: 2, alias: ['us dollar', 'usd', 'usa', 'دولار', 'دولار امريكي'] },
+  { code: 'SAR', name: 'سعودي', dec: 2, alias: ['saudi arabia', 'saudi riyal', 'saudi rial', 'sar', 'سعودي', 'ريال سعودي'] },
+  { code: 'OMR', name: 'عماني', dec: 3, alias: ['omanirial', 'omaniriyal', 'omani rial', 'omani riyal', 'rial omani', 'omr', 'عماني', 'ريال عماني'] },
+  { code: 'AED', name: 'درهم', dec: 2, alias: ['uae dirham', 'united arab emirates dirham', 'aed', 'درهم', 'درهم اماراتي'] }
+];
+/* عملة غير معروفة تبقى باسمها ولا تُحذف */
+function currency(v) { const n = norm(v); return CURRENCIES.find(c => c.alias.includes(n)) || { code: plain(v), name: plain(v), dec: 2, unknown: true }; }
+
+/* ---------- الخلايا ---------- */
+const val = c => (c && c.v != null && c.v !== '' ? c.v : null);
+const text = c => plain(val(c));
+/* يرجع null للخلية الفارغة، وNaN لخلية فيها شيء لا يُفهم كمبلغ: الأولى صفر والثانية مشكلة */
+function amount(c) {
+  const v = val(c); if (v === null) return null;
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 1000) : NaN;
+  let s = digits(String(v)).replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\s\u00a0]/g, '').replace(/٬/g, ',').replace(/٫/g, '.').replace(/−/g, '-');
+  if (!s || s === '-') return null;
+  if (/^\(.+\)$/.test(s)) s = '-' + s.slice(1, -1); else if (/^[\d.,]+-$/.test(s)) s = '-' + s.slice(0, -1);
+  return /^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s) ? Math.round(Number(s.replace(/,/g, '')) * 1000) : NaN;
+}
+function realDay(y, m, d) { const n = day(y, m, d), t = new Date(n * DAY); return m >= 1 && m <= 12 && t.getUTCDate() === d ? n : NaN; }
+/* order: ترتيب اليوم والشهر في هذا الملف كله، ويُعرف من dateOrder */
+function date(c, order) {
+  const v = val(c); if (v === null) return null;
+  if (v instanceof Date) return Math.floor((v.getTime() + DAY / 2) / DAY); // منتصف الليل المحلي قد يقع في اليوم السابق
+  if (typeof v === 'number') return v > 20000 && v < 80000 ? Math.floor(v + 1e-6) - 25569 : NaN;
+  const s = plain(v); let m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})(?!\d)/);
+  if (m) return order === 'mdy' ? realDay(+m[3], +m[1], +m[2]) : realDay(+m[3], +m[2], +m[1]);
+  m = s.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})(?!\d)/);
+  return m ? realDay(+m[1], +m[2], +m[3]) : NaN;
+}
+/* الأصل يوم/شهر. لا نقلبه إلا إذا أثبت الملف نفسه أن الشهر أولاً */
+function dateOrder(g, from, col) {
+  let first = 0, second = 0;
+  for (let i = from; i < g.rows; i++) { const m = text(g.at(i, col)).match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.]\d{4}/); if (m) { if (+m[1] > 12) first++; if (+m[2] > 12) second++; } }
+  return second && !first ? 'mdy' : 'dmy';
+}
+
+/* ---------- معرفة شكل الملف ---------- */
+function grid(XLSX, ws) { const r = XLSX.utils.decode_range(ws['!ref'] || 'A1'); return { rows: r.e.r + 1, cols: Math.min(r.e.c + 1, 60), at: (i, j) => ws[XLSX.utils.encode_cell({ r: i, c: j })] }; }
+const HEADS = {
+  id: [/^internal id$/, /^المعرف( الداخلي)?$/], acct: [/^account$/, /^(اسم )?الحساب$/], memo: [/^memo( \(main\))?$/, /^(البيان|الوصف|الشرح)$/, /^description$/],
+  doc: [/^document number$/, /^رقم (القيد|المستند|السند)$/, /^(number|doc no\.?|الرقم)$/], date: [/^(date|التاريخ)$/, /^تاريخ (القيد|المستند|الحركه)$/],
+  type: [/^record type$/, /^type$/, /^نوع (القيد|المستند|السند)$/], cur: [/^(currency|العمله)$/],
+  cr: [/credit.*foreign currency/, /^(credit|دائن|الدائن)$/], dr: [/debit.*foreign currency/, /^(debit|مدين|المدين)$/]
+};
+const CONVERTED = /^amount \((credit|debit)\)$/;
+const REG = { date: /^(date|التاريخ)$/, doc: /^(number|الرقم)$/, dec: /^(payment|decrease|المدفوعات)$/, inc: /^(deposit|increase|الايداع)$/, bal: /^(balance|الرصيد)$/ };
+const REQUIRED = ['date', 'doc', 'memo', 'dr', 'cr'];
+function headerMap(g, i) {
+  const h = []; for (let j = 0; j < g.cols; j++) h.push(norm(val(g.at(i, j)))); const map = {};
+  for (const k in HEADS) for (const re of HEADS[k]) { const j = h.findIndex(t => re.test(t)); if (j >= 0) { map[k] = j; break; } }
+  return { map, heads: h };
+}
+/* يعرف نوع الملف من محتواه لا من اسمه، ويفتش كل الأوراق */
+function detect(XLSX, wb) {
+  const out = [];
+  for (const name of wb.SheetNames) {
+    const g = grid(XLSX, wb.Sheets[name]); let best = null;
+    for (let i = 0; i < Math.min(g.rows, 40) && !best; i++) {
+      const { map, heads } = headerMap(g, i), r = {};
+      for (const k in REG) { const j = heads.findIndex(t => REG[k].test(t)); if (j >= 0) r[k] = j; }
+      if (Object.keys(REG).every(k => r[k] !== undefined)) best = { kind: 'register', row: i, map: r };
+      else if (REQUIRED.every(k => map[k] !== undefined)) best = { kind: map.id !== undefined && map.type !== undefined ? 'search' : 'table', row: i, map };
+      else if (map.date !== undefined && map.doc !== undefined && heads.some(t => CONVERTED.test(t))) best = { kind: 'converted', row: i, map };
+    }
+    if (best) out.push(Object.assign(best, { name, g }));
+  }
+  return out;
+}
+/* ملف لم نعرف أعمدته: نرجع العناوين وأول أسطر ليحددها المستخدم */
+function ask(XLSX, wb, name) {
+  const g = grid(XLSX, wb.Sheets[name]); let row = 0, most = 0;
+  for (let i = 0; i < Math.min(g.rows, 40); i++) { let n = 0; for (let j = 0; j < g.cols; j++) if (typeof val(g.at(i, j)) === 'string') n++; if (n > most) { most = n; row = i; } }
+  const line = i => { const a = []; for (let j = 0; j < g.cols; j++) a.push(text(g.at(i, j))); return a; };
+  const heads = line(row), sample = []; for (let i = row + 1; i < Math.min(g.rows, row + 6); i++) sample.push(line(i));
+  return { ok: false, need: 'map', sheet: name, sheets: wb.SheetNames.slice(), row, heads, sample, guess: headerMap(g, row).map, sign: heads.map(norm).join('|') };
+}
+
+/* ---------- القراءة ---------- */
+const TOTAL = /^(overall total|grand total|total\b|الاجمالي|اجمالي|المجموع|مجموع)/;
+/* opt: sheet اسم الورقة، map و row أعمدة حددها المستخدم، cur عملة الملف إذا لم يكن فيه عمود عملة */
+function read(XLSX, wb, opt) {
+  opt = opt || {};
+  const found = detect(XLSX, wb); let src;
+  if (opt.map) { const name = opt.sheet || wb.SheetNames[0]; if (!wb.Sheets[name]) fail('الورقة «' + name + '» غير موجودة في الملف'); src = { kind: 'table', name, g: grid(XLSX, wb.Sheets[name]), row: opt.row || 0, map: opt.map }; }
+  else if (opt.sheet) src = found.find(s => s.name === opt.sheet);
+  else if (found.length > 1) return { ok: false, need: 'sheet', sheets: found.map(s => s.name) };
+  else src = found[0];
+  if (!src) return ask(XLSX, wb, opt.sheet || wb.SheetNames.slice().sort((a, b) => grid(XLSX, wb.Sheets[b]).rows - grid(XLSX, wb.Sheets[a]).rows)[0]);
+  if (src.kind === 'converted') fail('الكشف فيه المبلغ المحوّل فقط. أضف في بحث نتسويت عمودي Amount (Debit) (Foreign Currency) و Amount (Credit) (Foreign Currency) ثم صدّره من جديد.');
+  const res = src.kind === 'register' ? readRegister(src) : readTable(src);
+  return finish(res, src, opt);
+}
+function readTable(src) {
+  const { g, map: m } = src, rows = [], bad = [], totals = []; let blank = 0;
+  const at = (i, k) => (m[k] === undefined || m[k] === null ? undefined : g.at(i, m[k])), order = dateOrder(g, src.row + 1, m.date);
+  for (let i = src.row + 1; i < g.rows; i++) {
+    let any = false, total = false;
+    for (let j = 0; j < g.cols; j++) { const v = val(g.at(i, j)); if (v !== null && plain(v)) { any = true; if (typeof v === 'string' && TOTAL.test(norm(v))) total = true; } }
+    if (!any) { blank++; continue; }
+    const d = date(at(i, 'date'), order), doc = text(at(i, 'doc')), dr = amount(at(i, 'dr')), cr = amount(at(i, 'cr')), one = amount(at(i, 'amt'));
+    // سطر الإجمالي: كلمة إجمالي بلا تاريخ ولا رقم قيد. حركة بيانها يبدأ بكلمة «إجمالي» لها تاريخ فلا تدخل هنا
+    const word = k => { const t = text(at(i, k)); return !t || TOTAL.test(norm(t)); };
+    if (total && word('date') && word('doc')) { totals.push({ line: i + 1, overall: /overall|grand/.test(norm(rowText(g, i))), dr, cr }); continue; }
+    const why = [];
+    if (d === null) why.push('بلا تاريخ'); else if (Number.isNaN(d)) why.push('تاريخ غير مفهوم «' + text(at(i, 'date')) + '»');
+    if (Number.isNaN(dr)) why.push('مبلغ مدين غير مفهوم «' + text(at(i, 'dr')) + '»');
+    if (Number.isNaN(cr)) why.push('مبلغ دائن غير مفهوم «' + text(at(i, 'cr')) + '»');
+    if (Number.isNaN(one)) why.push('مبلغ غير مفهوم «' + text(at(i, 'amt')) + '»');
+    if (m.cur !== undefined && !text(at(i, 'cur'))) why.push('بلا عملة');
+    if (why.length) { bad.push({ line: i + 1, why: why.join('، '), text: rowText(g, i).slice(0, 120) }); continue; }
+    rows.push({ line: i + 1, id: text(at(i, 'id')), acct: text(at(i, 'acct')), doc, date: d, type: text(at(i, 'type')), curRaw: text(at(i, 'cur')), memo: text(at(i, 'memo')), dr: m.amt !== undefined ? Math.max(one || 0, 0) : dr || 0, cr: m.amt !== undefined ? Math.max(-(one || 0), 0) : cr || 0 });
+  }
+  return { rows, bad, totals, blank, order, lines: g.rows - src.row - 1 };
+}
+function rowText(g, i) { const a = []; for (let j = 0; j < g.cols; j++) { const t = text(g.at(i, j)); if (t) a.push(t); } return a.join(' | '); }
+/* سجل نتسويت Register: كل حركة سطران، والثاني فيه النوع والبيان */
+function readRegister(src) {
+  const { g, map: m, row } = src, rows = [], bad = [], sub = {}; let blank = 0, acct = '';
+  for (let i = 0; i < row; i++) { const t = text(g.at(i, 0)); if (/register/i.test(t)) acct = t.replace(/register\s*:?/i, '').trim(); }
+  for (let j = 0; j < g.cols; j++) { const t = norm(val(g.at(row + 1, j))); if (t === 'type' || t === 'memo') sub[t] = j; }
+  if (sub.type === undefined || sub.memo === undefined) fail('سجل نتسويت لا يحتوي سطر «Type / Account / Memo». صدّر السجل من Register مباشرة دون تعديل.');
+  const order = dateOrder(g, row + 2, m.date); let last = false;
+  for (let i = row + 2; i < g.rows; i++) {
+    const d = date(g.at(i, m.date), order), full = rowText(g, i);
+    if (!full) { blank++; last = false; continue; }
+    if (d === null && last) { rows[rows.length - 1].type = text(g.at(i, sub.type)); rows[rows.length - 1].memo = text(g.at(i, sub.memo)); last = false; continue; }
+    const inc = amount(g.at(i, m.inc)), dec = amount(g.at(i, m.dec));
+    if (d === null || Number.isNaN(d) || Number.isNaN(inc) || Number.isNaN(dec)) { bad.push({ line: i + 1, why: d === null || Number.isNaN(d) ? 'تاريخ غير مفهوم' : 'مبلغ غير مفهوم', text: full.slice(0, 120) }); last = false; continue; }
+    rows.push({ line: i + 1, id: '', acct, doc: text(g.at(i, m.doc)), date: d, type: '', curRaw: '', memo: '', dr: inc || 0, cr: dec || 0 }); last = true;
+  }
+  return { rows, bad, totals: [], blank, order, lines: null };
+}
+function finish(r, src, opt) {
+  const { rows, bad } = r, notes = [];
+  if (!rows.length && !bad.length) fail('لم أجد أي حركة في الورقة «' + src.name + '».');
+  const hasCur = rows.some(x => x.curRaw);
+  if (!hasCur && !opt.cur) return { ok: false, need: 'cur', sheet: src.name, count: rows.length };
+  const seen = {}, stats = {}, accounts = {}, unknown = new Set();
+  rows.forEach(x => {
+    const c = currency(x.curRaw || opt.cur); x.cur = c.name; delete x.curRaw; if (c.unknown) unknown.add(c.name);
+    x.net = x.dr - x.cr;
+    if (!x.net) x.flag = 'zero'; else if (Math.abs(x.net) <= 10) x.flag = 'tiny';
+    // رقم المستند ليس مفتاحاً فريداً: القيد الواحد له أسطر كثيرة، فالمفتاح يجمع كل ما في السطر مع عدّاد للتكرار
+    const k = [x.id, x.doc, x.date, x.cur, x.net, x.memo].join('|'); seen[k] = (seen[k] || 0) + 1; x.key = k + '#' + seen[k];
+    add(stats, x.cur, x); add((accounts[x.acct] = accounts[x.acct] || { count: 0, cur: {} }).cur, x.cur, x); accounts[x.acct].count++;
+  });
+  const problems = bad.slice();
+  // الإجمالي المكتوب في آخر الملف فحص مستقل: إذا لم يساوِ ما قرأناه فقد ضاع سطر أو عُدّل الملف
+  const over = r.totals.find(t => (t.overall || r.totals.length === 1) && typeof t.dr === 'number' && typeof t.cr === 'number' && !Number.isNaN(t.dr + t.cr)); let totalOk = null;
+  if (over && !bad.length) { const a = rows.reduce((s, x) => s + x.dr, 0), b = rows.reduce((s, x) => s + x.cr, 0); totalOk = Math.abs(a - over.dr) <= 5 && Math.abs(b - over.cr) <= 5; if (!totalOk) problems.push({ line: over.line, why: 'إجمالي الملف لا يساوي مجموع الأسطر المقروءة. مدين: ' + money(over.dr) + ' مقابل ' + money(a) + '، دائن: ' + money(over.cr) + ' مقابل ' + money(b), text: '' }); }
+  if (r.lines !== null && rows.length + bad.length + r.totals.length + r.blank !== r.lines) problems.push({ line: 0, why: 'عدد المقروء لا يساوي عدد أسطر الملف', text: '' });
+  const z = rows.filter(x => x.flag === 'zero').length, t = rows.filter(x => x.flag === 'tiny').length;
+  if (z) notes.push(z + ' حركة مبلغها صفر. قُرئت ولم تُحذف'); if (t) notes.push(t + ' حركة مبلغها 0.01 أو أقل. قُرئت ولم تُحذف');
+  unknown.forEach(n => notes.push('عملة غير معروفة «' + n + '». ستظهر باسمها'));
+  if (r.order === 'mdy') notes.push('التواريخ في هذا الملف مكتوبة بترتيب شهر/يوم، وقُرئت على هذا الأساس');
+  const days = rows.map(x => x.date), lo = days.reduce((a, b) => Math.min(a, b), Infinity), hi = days.reduce((a, b) => Math.max(a, b), -Infinity);
+  return { ok: !problems.length, kind: src.kind, sheet: src.name, rows, problems, notes, stats, accounts, from: lo, to: hi, count: rows.length, lines: { all: r.lines, blank: r.blank, totals: r.totals.length, bad: bad.length }, totalOk };
+}
+function add(o, k, x) { const s = o[k] = o[k] || { count: 0, dr: 0, cr: 0, net: 0 }; s.count++; s.dr += x.dr; s.cr += x.cr; s.net += x.net; }
+/* الجاري قد يكون موزعاً على أكثر من حساب في الشركة نفسها: نأخذ ما اختاره المستخدم ونعامله كحساب واحد */
+function pickAccounts(file, names) {
+  const on = new Set(names), rows = file.rows.filter(r => on.has(r.acct)), stats = {}; if (!rows.length) fail('لم تختر أي حساب فيه حركات.'); rows.forEach(x => add(stats, x.cur, x));
+  const accounts = {}; names.forEach(n => { if (file.accounts[n]) accounts[n] = file.accounts[n]; });
+  return Object.assign({}, file, { rows, stats, accounts, count: rows.length, from: rows.reduce((a, r) => Math.min(a, r.date), Infinity), to: rows.reduce((a, r) => Math.max(a, r.date), -Infinity) });
+}
+
+/* ---------- معرفة الطرفين ---------- */
+const words = s => norm(s).replace(/[^\u0621-\u064aa-z0-9 ]/g, ' ').split(' ').filter(w => w && !/^(شركه|ل|و|llc)$/.test(w)).map(w => w.replace(/^ال(?=.{3})/, ''));
+/* اسم الحساب يذكر الشركة الأخرى: «جاري شركة ب» موجود في دفاتر الشركة أ. بادئة رقم القيد لا تكفي، فقد تحمل حركة بادئة الشركة الأخرى */
+function mentioned(acct, companies) {
+  const w = words(acct.split(' : ').pop().replace(/\(.*?\)/g, ' '));
+  return companies.filter(c => [c.name, c.full].some(n => { const p = words(n || ''); return p.length && p.every(x => w.includes(x)); }));
+}
+function sides(a, b, companies) {
+  const partner = f => { const hit = Object.keys(f.accounts).map(n => mentioned(n, companies)); const codes = new Set([].concat(...hit).map(c => c.code)); return hit.length && hit.every(h => h.length === 1) && codes.size === 1 ? hit[0][0] : null; };
+  const pa = partner(a), pb = partner(b);
+  if (pa && pb && pa.code === pb.code) return { ok: false, why: 'الملفان من دفاتر الشركة نفسها: كلاهما حساب جاري ' + pa.name + '. ارفع كشف كل شركة.' };
+  if (!pa || !pb) return { ok: false, need: 'sides', guess: [pb, pa].map(c => c && c.code) };
+  const say = (n, o, p) => 'الملف ' + n + ' دفاتر ' + o.name + '، حساب جاري ' + p.name + '.';
+  return { ok: true, owners: [pb.code, pa.code], text: say('الأول', pb, pa) + ' ' + say('الثاني', pa, pb) + ' صحيح؟' };
+}
+/* الفارق لكل عملة: مجموع صافي الطرفين، والمفروض صفر. كل عملة مستقلة */
+function gaps(a, b) { const o = {}; [a, b].forEach((f, i) => Object.keys(f.stats).forEach(c => { const g = o[c] = o[c] || { a: 0, b: 0, na: 0, nb: 0, gap: 0 }; g[i ? 'b' : 'a'] = f.stats[c].net; g[i ? 'nb' : 'na'] = f.stats[c].count; g.gap = g.a + g.b; })); return o; }
+
+const api = { detect, read, pickAccounts, sides, gaps, currency, CURRENCIES, amount, date, norm, plain, iso, fmtDay, day, money };
+if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.InterRead = api;
+})(typeof self !== 'undefined' ? self : this);
