@@ -76,6 +76,7 @@ function evidence(a, b, W) {
   why.push(gap ? 'فارق ' + (gap === 1 ? 'يوم واحد' : gap === 2 ? 'يومين' : gap <= 10 ? gap + ' أيام' : gap + ' يوماً') : 'نفس التاريخ');
   const only = W.amts.get('0' + a.cur + a.net) === 1 && W.amts.get('1' + b.cur + -b.net) === 1, fig = figures(a.net);
   if (only) { e += Math.min(5, 1 + fig * 0.8); why.push('المبلغ لم يتكرر في الدفترين'); }
+  if (W.learn && !shared.length) { const k = a.f.words.find(w => W.learn.has(w) && b.f.words.some(x => W.learn.get(w).has(x))); if (k) { e += 2.5; why.push('كلمة أكدتها سابقاً: ' + k + ' = ' + b.f.words.find(x => W.learn.get(k).has(x))); } }
   if (a.net + b.net !== 0) { e -= 2; why.push('فرق كسور 0.01'); }
   if (disjoint(a.f.months, b.f.months)) { e -= 4; against.push('الشهر مختلف'); }
   if (disjoint(a.f.types, b.f.types)) { e -= 4; against.push('نوع العملية مختلف'); }
@@ -111,6 +112,7 @@ const total = L => L.reduce((s, r) => s + r.net, 0);
 function match(A, B, opt) {
   opt = opt || {};
   const sides = [A, B].map((rows, i) => rows.map(r => Object.assign({}, r, { side: i, link: null })).sort(order)), W = weigh(sides), links = [], all = sides[0].concat(sides[1]);
+  if (opt.learn && opt.learn.length) { W.learn = new Map(); opt.learn.forEach(x => (W.learn.get(x.a) || W.learn.set(x.a, new Set()).get(x.a)).add(x.b)); }
   const free = r => !r.link; let halted = 0; const search = (items, target, max) => { const g = combos(items, target, max); if (g.cut) halted++; return g; };
   function add(type, rows, conf, why, extra) { const g = Object.assign({ type, rows, conf, why, sum: total(rows) }, extra); rows.forEach(r => { r.link = g; }); links.push(g); return g; }
   const byAmt = new Map(); all.forEach(r => { const k = r.side + r.cur + r.net; (byAmt.get(k) || byAmt.set(k, []).get(k)).push(r); });

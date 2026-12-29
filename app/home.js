@@ -13,7 +13,7 @@ const ICON = {
 };
 const icon = n => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICON[n] || ICON.building) + '</svg>';
 const badge = c => logos[c.code] ? '<div class="badge pic"><img src="' + esc(logos[c.code]) + '" alt=""><span>' + esc(c.code) + '</span></div>' : '<div class="badge">' + icon(c.icon) + '<span>' + esc(c.code) + '</span></div>';
-let user = null, companies = [], last = {}, logos = {}, users = null, busy = false;
+let user = null, companies = [], last = {}, duos = {}, logos = {}, users = null, busy = false;
 
 /* ---------- الميزان ---------- */
 const stateOf = (c, b) => { const l = last[c.code + '-' + b.id]; return !l || !l.cut ? 'idle' : l.odd ? 'tilt' : l.left === 0 ? 'even' : l.left > 0 ? 'tilt' : 'even'; };
@@ -55,7 +55,7 @@ function gate(kind, msg) {
   const i = f.querySelector('input'); if (i) i.focus();
 }
 async function load() {
-  try { const r = await Api.call('home'); user = r.user; companies = r.companies; last = r.last; logos = r.logos || {}; document.body.classList.remove('out'); render(); }
+  try { const r = await Api.call('home'); user = r.user; companies = r.companies; last = r.last; duos = r.pairs || {}; logos = r.logos || {}; document.body.classList.remove('out'); render(); }
   catch (e) { if (e.code === 'must') gate('pin'); else if (e.code === 'setup') gate('setup'); else if (e.code === 'auth') gate('login'); else { document.body.classList.remove('out'); app.innerHTML = '<div class="empty"><p>' + esc(e.message) + '</p><p class="gap"><button class="btn main" data-a="load">إعادة المحاولة</button></p></div>'; } }
 }
 
@@ -77,10 +77,16 @@ function company(c) {
   return '<p class="crumb"><a class="link" href="#">كل الشركات</a></p><div class="head"><div class="id">' + badge(c) + '<div><h3>' + esc(c.name) + '</h3><p>' + esc(c.full) + '</p></div></div>' + (boss() ? '<div class="push"><button class="btn" data-a="co" data-c="' + esc(c.code) + '">تعديل الشركة</button></div>' : '') + '</div><div class="accts">' +
     c.banks.map(b => { const l = last[c.code + '-' + b.id]; return '<a class="acct" href="bank.html?c=' + encodeURIComponent(c.code) + '&b=' + encodeURIComponent(b.id) + '">' + beam(stateOf(c, b)) + '<h3>' + esc(b.name) + '</h3><p class="say">' + say(c, b) + '</p>' + (l && l.cut ? '<p>اعتمدها ' + esc(l.by) + '، ' + esc(l.at) + '</p>' : '') + '</a>'; }).join('') + (boss() ? '<button class="acct add" data-a="bank" data-c="' + esc(c.code) + '">إضافة بنك</button>' : '') + '</div>' + pairs(c);
 }
+/* حال آخر مطابقة بين الشركتين: كل عملة لها فارق غير صفر */
+const duo = (a, b) => duos[[a.code, b.code].sort().join('-')];
+function duoSay(l) {
+  if (!l || !l.cut) return 'لم تبدأ المطابقة بعد'; const K = Object.keys(l.cur || {}), off = K.filter(k => !l.cur[k].st);
+  return 'آخر مطابقة حتى ' + day(l.cut) + (off.length ? '. الفارق: ' + off.map(k => esc(k) + ' <span class="num">' + (l.cur[k].gap / 1000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) + '</span>').join('، ') : '، ولا يوجد فارق');
+}
 /* الجاري بين هذه الشركة وكل شركة أخرى ضمن الصلاحية. ترتيب الطرفين ثابت، فالمطابقة نفسها تُفتح من أي الشركتين */
 function pairs(c) {
-  const rest = companies.filter(x => x !== c); if (!rest.length || user.level === 'view') return '';
-  return '<div class="head second"><div><h2>مطابقات الجواري</h2><p>الحساب الجاري بين ' + esc(c.name) + ' والشركات الأخرى.</p></div></div><div class="cos">' + rest.map(x => { const p = companies.indexOf(x) < companies.indexOf(c) ? [x, c] : [c, x]; return '<a class="firm pairing" href="inter.html?a=' + encodeURIComponent(p[0].code) + '&b=' + encodeURIComponent(p[1].code) + '"><div class="id">' + badge(x) + '<div><h3>مع ' + esc(x.name) + '</h3><p>ارفع كشفي الجاري لتبدأ المطابقة</p></div></div></a>'; }).join('') + '</div>';
+  const rest = companies.filter(x => x !== c && (user.level !== 'view' || duo(c, x))); if (!rest.length) return '';
+  return '<div class="head second"><div><h2>مطابقات الجواري</h2><p>الحساب الجاري بين ' + esc(c.name) + ' والشركات الأخرى.</p></div></div><div class="cos">' + rest.map(x => { const p = companies.indexOf(x) < companies.indexOf(c) ? [x, c] : [c, x]; const l = duo(c, x), s = !l || !l.cut ? 'idle' : Object.values(l.cur || {}).every(v => v.st) ? 'even' : 'tilt'; return '<a class="firm pairing" href="inter.html?a=' + encodeURIComponent(p[0].code) + '&b=' + encodeURIComponent(p[1].code) + '"><div class="id">' + badge(x) + '<div><h3>مع ' + esc(x.name) + '</h3><p>' + duoSay(l) + '</p>' + (l && l.cut ? '<p>اعتمدها ' + esc(l.by) + '، ' + esc(l.at) + '</p>' : '') + '</div>' + beam(s) + '</div></a>'; }).join('') + '</div>';
 }
 async function people() {
   if (!users) { app.innerHTML = '<p class="empty">جارٍ فتح قائمة المستخدمين</p>'; try { users = (await Api.call('users')).users; } catch (e) { app.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; return; } if (location.hash !== '#users') return; }
@@ -133,7 +139,7 @@ document.addEventListener('click', async e => {
     case 'bank': bankForm(c); break;
     case 'user': userForm(t.dataset.u && users.find(u => u.u === t.dataset.u)); break;
     case 'pin': gate('pin'); break;
-    case 'out': busy = true; await Api.call('logout').catch(() => {}); Api.keep(null); user = users = null; companies = []; last = {}; logos = {}; busy = false; history.replaceState(null, '', './'); gate('login'); break;
+    case 'out': busy = true; await Api.call('logout').catch(() => {}); Api.keep(null); user = users = null; companies = []; last = {}; duos = {}; logos = {}; busy = false; history.replaceState(null, '', './'); gate('login'); break;
   }
 });
 addEventListener('hashchange', () => { if (user) { render(); scrollTo(0, 0); } });

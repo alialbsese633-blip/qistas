@@ -1,8 +1,8 @@
 /* يعمل في الخلفية: قراءة الملفين والمطابقة والتصدير، حتى لا تتجمد الصفحة. لا يرسل شيئاً خارج المتصفح */
 'use strict';
-/* global importScripts, XLSX, ExcelJS, InterRead, Inter, InterReview, InterSheet */
-importScripts('inter-read.js', 'inter-engine.js', 'inter-review.js');
-const books = [null, null], files = [null, null]; let raw = null, res = null, pack = null;
+/* global importScripts, XLSX, ExcelJS, InterRead, Inter, InterReview, InterSheet, InterKeep */
+importScripts('inter-read.js', 'inter-engine.js', 'inter-review.js', 'inter-keep.js');
+const books = [null, null], files = [null, null]; let raw = null, hint = null, pack = null, words = [];
 const lib = (name, src) => { if (!self[name]) importScripts(src); };
 const lean = f => { const o = Object.assign({}, f); delete o.rows; return o; };
 const JOB = {
@@ -13,15 +13,30 @@ const JOB = {
   },
   sides: ({ companies }) => InterRead.sides(files[0], files[1], companies),
   /* order: أي ملف هو الطرف الأول. accounts: الحسابات المختارة لكل ملف. to: تاريخ المطابقة */
-  match: ({ order, accounts, to }) => {
-    const full = order.map(i => (accounts && accounts[i] ? InterRead.pickAccounts(files[i], accounts[i]) : files[i]).rows); raw = full.map(L => L.filter(r => r.date <= to)); if (!raw[0].length || !raw[1].length) throw new Error('لا توجد حركات في أحد الكشفين حتى هذا التاريخ');
-    res = Inter.match(raw[0], raw[1], { keep: true }); const bad = Inter.check(res, raw[0], raw[1]); if (bad.length) throw new Error('المطابقة لم تجتز الفحص: ' + bad.slice(0, 3).join('، ')); pack = InterReview.pack(res); pack.cut = full[0].length + full[1].length - raw[0].length - raw[1].length; return pack;
+  /* prev: آخر مطابقة معتمدة، فنبدأ بعدها. learn: ما أكده المستخدم سابقاً */
+  match: ({ order, accounts, to, prev, learn }) => {
+    const full = order.map(i => (accounts && accounts[i] ? InterRead.pickAccounts(files[i], accounts[i]) : files[i]).rows), upto = full.map(L => L.filter(r => r.date <= to)); if (!prev && (!upto[0].length || !upto[1].length)) throw new Error('لا توجد حركات في أحد الكشفين حتى هذا التاريخ');
+    words = learn || []; let got, k = null; if (prev) k = InterKeep.next(prev, full, to);
+    const go = k ? k.free : upto, res = Inter.match(go[0], go[1], { keep: true, learn: words }); hint = res;
+    if (k) { const j = InterKeep.join(k, res); got = j; const past = s => k.old.concat(k.hold).reduce((L, g) => L.concat(g.rows.filter(r => r.side === s)), []); raw = [0, 1].map(s => past(s).concat(k.free[s])); } else { got = res; raw = upto; }
+    got.links.forEach((g, i) => { g.id = i + 1; }); const bad = Inter.check(got, raw[0], raw[1]); if (bad.length) throw new Error('المطابقة لم تجتز الفحص: ' + bad.slice(0, 3).join('، '));
+    pack = Object.assign(InterReview.pack(got), { to, from: raw[0].concat(raw[1]).reduce((m, r) => Math.min(m, r.date), Infinity), marks: prev ? prev.marks : [], alerts: k ? k.alerts : [], unseen: k ? k.unseen : 0, cut: full[0].length + full[1].length - upto[0].length - upto[1].length }); return pack;
   },
-  options: ({ row }) => { const r = res.a.concat(res.b).find(x => InterReview.id(x) === row); return r ? res.options(r, 3) : []; },
+  /* مسودة أو مطابقة محفوظة نفتحها من جديد */
+  load: ({ saved, learn }) => { pack = saved; words = learn || []; hint = null; raw = [0, 1].map(s => pack.rows.filter(r => r.side === s)); return true; },
+  options: ({ row, skip }) => {
+    const find = () => hint && hint.a.concat(hint.b).find(x => InterReview.id(x) === row); if (!find()) { const L = pack.rows.filter(r => !r.old).map(r => Object.assign({}, r, { checked: undefined, done: undefined })); hint = Inter.match(L.filter(r => !r.side), L.filter(r => r.side), { keep: true, learn: words }); }
+    const r = find(), no = new Set(skip || []); if (!r) return []; r.link = null; return hint.options(r, 3 + no.size).filter(o => !no.has(o.row)).slice(0, 3);
+  },
+  /* النتيجة النهائية للاعتماد، بعد الفحص على الكشوف */
+  seal: ({ ops, had }) => {
+    const st = InterReview.open(pack, ops); if (st.skipped.length) throw new Error('تعذّر تطبيق قرار من قراراتك: ' + st.skipped[0].why); const bad = Inter.check(st, raw[0], raw[1]); if (bad.length) throw new Error('المطابقة لم تجتز الفحص، فلا يمكن اعتمادها: ' + bad.slice(0, 3).join('، '));
+    const m = InterKeep.mark(st, pack.to), l = InterKeep.learn(st, had); return { m, learn: { words: l.words, off: l.off }, pack: Object.assign(InterReview.pack(st), { taught: l.taught, to: pack.to, from: pack.from, cut: pack.cut, alerts: pack.alerts, marks: pack.marks.concat(m) }) };
+  },
   /* نعيد تطبيق القرارات هنا على نسخة المحرك الأصلية، ثم نفحص ونصدّر */
   excel: async ({ ops, cur, opt }) => {
     lib('XLSX', 'lib/xlsx-0.20.3.min.js'); lib('ExcelJS', 'lib/exceljs-4.4.0.min.js'); if (!self.InterSheet) importScripts('inter-sheet.js');
-    const st = InterReview.open(pack, ops), libs = { ExcelJS, XLSX, Inter }, o = Object.assign({}, opt, { raw }); if (st.skipped.length) throw new Error('تعذّر تطبيق قرار من قراراتك: ' + st.skipped[0].why);
+    const st = InterReview.open(pack, ops), libs = { ExcelJS, XLSX, Inter }, o = Object.assign({}, opt, { raw, marks: pack.marks.filter(m => m.cut < opt.C) }); if (st.skipped.length) throw new Error('تعذّر تطبيق قرار من قراراتك: ' + st.skipped[0].why);
     if (cur) { const f = await InterSheet.make(libs, st, cur, o); return { name: f.name, data: f.data }; }
     const all = await InterSheet.makeAll(libs, st, o); return { name: InterSheet.zipName(opt.co.map(c => c.short || c.name), opt.C), data: InterSheet.zip(all) };
   }

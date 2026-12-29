@@ -10,12 +10,12 @@ const side = (L, s) => L.filter(r => r.side === s), many = (n, one, two, few, lo
 /* النتيجة تنتقل من الخلفية إلى الصفحة دون الحقول التي يحتاجها المحرك وحده */
 function pack(res) {
   const all = res.a.concat(res.b), at = new Map(all.map((r, i) => [r, i])), ln = new Map(res.links.map((g, i) => [g, i]));
-  return { n: res.a.length, halted: res.halted, rows: all.map(r => ({ line: r.line, doc: r.doc, date: r.date, memo: r.memo, cur: r.cur, dr: r.dr, cr: r.cr, net: r.net, key: r.key, side: r.side, checked: r.checked })), links: res.links.map(g => ({ type: g.type, kind: g.kind, conf: g.conf, why: g.why, sum: g.sum, note: g.note, month: g.month, detail: g.detail, rows: g.rows.map(r => at.get(r)), covers: g.covers ? g.covers.map(x => ln.get(x)) : undefined })) };
+  return { n: res.a.length, halted: res.halted, rows: all.map(r => ({ line: r.line, id: r.id, type: r.type, doc: r.doc, date: r.date, memo: r.memo, cur: r.cur, dr: r.dr, cr: r.cr, net: r.net, key: r.key, side: r.side, checked: r.link ? undefined : r.checked, done: r.done || undefined, say: r.say || undefined, old: r.old })), links: res.links.map(g => ({ type: g.type, kind: g.kind, conf: g.conf, why: g.why, sum: g.sum, note: g.note, month: g.month, detail: g.detail, done: g.done || undefined, say: g.say || undefined, old: g.old, rows: g.rows.map(r => at.get(r)), covers: g.covers ? g.covers.map(x => ln.get(x)) : undefined })) };
 }
 function open(p, ops) { const all = p.rows.map(r => Object.assign({}, r)), st = { a: all.slice(0, p.n), b: all.slice(p.n), all, base: p, byId: new Map(all.map(r => [id(r), r])), halted: p.halted, ops: (ops || []).slice(), links: [], open: [], skipped: [] }; build(st); return st; }
 function build(st) {
-  st.all.forEach((r, i) => { r.link = null; r.done = false; r.say = ''; r.checked = st.base.rows[i].checked; });
-  const L = st.base.links.map(g => Object.assign({}, g, { rows: g.rows.map(i => st.all[i]), done: false, say: '' })); L.forEach(g => { if (g.covers) g.covers = g.covers.map(i => L[i]); g.rows.forEach(r => { r.link = g; }); });
+  st.all.forEach((r, i) => { const o = st.base.rows[i]; r.link = null; r.done = !!o.done; r.say = o.say || ''; r.checked = o.checked; });
+  const L = st.base.links.map(g => Object.assign({}, g, { rows: g.rows.map(i => st.all[i]), done: !!g.done, say: g.say || '' })); L.forEach(g => { if (g.covers) g.covers = g.covers.map(i => L[i]); g.rows.forEach(r => { r.link = g; }); });
   st.links = L; st.skipped = []; st.ops.forEach(o => { const why = apply(st, o); if (why) st.skipped.push({ op: o, why }); });
   // قيد تسوية أو مصاريف كان فرقها يساوي فروقاً معينة: إذا تغيّر واحد منها فلم يعد التفسير صحيحاً
   st.links.forEach(g => { if (!g.covers || g.covers.every(x => st.links.includes(x))) return; g.covers = undefined; g.done = false; g.note = 'تغيّرت الفروق التي كانت تفسره، فراجعه'; if (g.kind === 'settle') g.why = 'قيد تسوية. ' + g.note; g.conf = 'maybe'; });
@@ -40,6 +40,7 @@ function judge(rows) {
 }
 function apply(st, o) {
   const rows = o.rows.map(k => st.byId.get(k)); if (!rows.length || rows.some(r => !r)) return 'حركة في هذا القرار لم تعد موجودة في الملف';
+  if (rows.some(r => r.old)) return 'هذه الحركة معتمدة في مطابقة سابقة';
   const g = rows[0].link, whole = g && g.rows.length === rows.length && rows.every(r => r.link === g);
   if (o.t === 'yes') { if (whole) g.done = true; else if (!g && rows.length === 1) rows[0].done = true; else return 'تغيّر الربط الذي وافقت عليه'; return ''; }
   if (o.t === 'cut') { if (rows.some(r => !r.link)) return 'الربط غير موجود'; release(st, rows); return ''; }
@@ -64,7 +65,7 @@ const breaks = rows => uniq(rows.map(r => r.link).filter(Boolean)).filter(g => !
 /* look: لا نعتمده دون موافقة. info: مرجّح، للاطلاع. الترتيب من الأكبر مبلغاً */
 function needs(st, cur) {
   const look = [], info = [], big = L => L.reduce((m, r) => Math.max(m, Math.abs(r.net)), 0);
-  st.links.forEach(g => { if (g.done || g.conf === 'user' || (cur && g.rows[0].cur !== cur)) return; if (g.conf === 'maybe' || (g.type === 'diff' && g.note)) look.push({ g, rows: g.rows, size: g.kind === 'pool' ? Math.abs(g.sum) : big(g.rows) }); else if (g.conf === 'likely') info.push({ g, rows: g.rows, size: big(g.rows) }); });
+  st.links.forEach(g => { if (g.old || g.done || g.conf === 'user' || (cur && g.rows[0].cur !== cur)) return; if (g.conf === 'maybe' || (g.type === 'diff' && g.note)) look.push({ g, rows: g.rows, size: g.kind === 'pool' ? Math.abs(g.sum) : big(g.rows) }); else if (g.conf === 'likely') info.push({ g, rows: g.rows, size: big(g.rows) }); });
   st.open.forEach(r => { if (!r.done && r.checked && r.checked.doubt && (!cur || r.cur === cur)) look.push({ r, rows: [r], size: Math.abs(r.net) }); });
   const by = (x, y) => y.size - x.size || (id(x.rows[0]) < id(y.rows[0]) ? -1 : 1); return { look: look.sort(by), info: info.sort(by) };
 }
@@ -89,7 +90,7 @@ function explain(x, S) {
 /* من أين جاء كل سطر في الخلاصة. المجموع هنا محسوب من الحركات نفسها */
 function lines(st, cur, S) {
   const L = st.links.filter(g => g.rows[0].cur === cur), o = s => st.open.filter(r => r.cur === cur && r.side === s), t = (k, f) => L.filter(g => g.type === k && (!f || f(g))), sum = X => X.reduce((s, x) => s + (x.rows ? total(x.rows) : x.net), 0), row = (k, text, items) => ({ k, text, items, sum: sum(items) });
-  const frac = t('ok', g => total(g.rows) !== 0), out = [row('red0', 'لم تقيد في ' + S[1], o(0)), row('red1', 'لم تقيد في ' + S[0], o(1)), row('diff', 'فروق مبالغ', t('diff')), row('pool', 'فرق المصاريف المجمعة', t('pool')), row('rev', 'قيود متقابلة داخل الشركة نفسها', t('rev')), row('ok', 'كسور داخل الحركات المطابقة', frac)]; return { rows: out, gap: total(st.all.filter(r => r.cur === cur)), sum: out.reduce((s, x) => s + x.sum, 0) };
+  const frac = t('ok', g => total(g.rows) !== 0), out = [row('red0', 'لم تقيد في ' + S[1], o(0)), row('red1', 'لم تقيد في ' + S[0], o(1)), row('diff', 'فروق مبالغ', t('diff')), row('pool', 'فرق المصاريف المجمعة', t('pool')), row('rev', 'قيود متقابلة داخل الشركة نفسها', t('rev', g => !g.old)), row('ok', 'كسور داخل الحركات المطابقة', frac)]; return { rows: out, gap: total(st.all.filter(r => r.cur === cur)), sum: out.reduce((s, x) => s + x.sum, 0) };
 }
 /* بحث واحد في الطرفين: مبلغ أو رقم أو أي كلمات من البيان */
 function finder(q) {

@@ -2,6 +2,8 @@
 :root{--s-ok:#c6efce;--s-diff:#ffeb9c;--s-red:#ffc7ce;--s-rev:#d9d9d9;--s-pool:#bdd7ee}
 .st{display:inline-block;padding:0 10px;border-radius:4px;font-size:12.5px;font-weight:500;color:var(--ink)}
 .st.ok{background:var(--s-ok);font-weight:500;color:var(--ink)}.st.diff{background:var(--s-diff)}.st.red{background:var(--s-red)}.st.rev{background:var(--s-rev)}.st.pool{background:var(--s-pool)}
+.st.past{background:none;border:1px solid var(--line);color:var(--mute)}
+.sync.miss,#sync.miss{color:var(--warn);font-weight:600}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 textarea{font:inherit;color:inherit;width:100%;border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-top:10px;resize:vertical}
 progress{width:min(320px,80%);height:8px;margin:14px 0;accent-color:var(--book)}
@@ -13,6 +15,11 @@ progress{width:min(320px,80%);height:8px;margin:14px 0;accent-color:var(--book)}
 .gaps small,.accs small{display:block;color:var(--mute);font-size:12.5px;font-weight:400}.gaps td.num small{direction:rtl}
 .accs{margin:0 0 14px;padding:0;border:0}.accs label{display:flex;gap:10px;padding:6px 0}.accs span{min-width:0;overflow-wrap:anywhere}
 .hints{margin:12px 0 0;padding-inline-start:20px;color:var(--mute);font-size:13px}
+
+/* المحفوظ لهذا الزوج */
+.shelf{background:var(--paper);border:1px solid var(--line);padding:16px 24px;margin-bottom:22px}.shelf h3{font-size:16px;font-weight:600}.shelf ul{list-style:none;margin:6px 0 10px;padding:0}.shelf li{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:8px 0;border-top:1px solid var(--line)}.shelf li:first-child{border-top:0}.shelf small{display:block;color:var(--mute);font-size:12.5px}.shelf .foot{margin:0}.shelf summary{font-weight:500}
+.note{margin-bottom:22px}.note .btn{margin-top:8px}
+[hidden]{display:none!important}
 
 /* بطاقات العملات */
 .unsaved{background:var(--warn-tint);color:var(--warn);padding:8px 16px;margin-bottom:18px;font-weight:500}

@@ -15,7 +15,9 @@ const byDate = (x, y) => x.date - y.date || x.line - y.line;
 /* ---------- ما سيُكتب، محسوباً قبل الرسم ---------- */
 /* opt: { co: [{ name, short }, { name, short }], C: تاريخ المطابقة, from, user, formulas, raw: [أ, ب], done: ربط أو حركة وافق عليها المستخدم } */
 function model(res, cur, opt) {
-  const S = opt.co.map(c => c.short || c.name), done = opt.done || (x => !!x.done), of = r => r.cur === cur, books = [res.a, res.b].map(L => L.filter(of).sort((x, y) => x.line - y.line)), links = res.links.filter(g => of(g.rows[0]));
+  const S = opt.co.map(c => c.short || c.name), done = opt.done || (x => !!x.done), of = r => r.cur === cur, books = [res.a, res.b].map(L => L.filter(of).sort((x, y) => x.line - y.line)), links = res.links.filter(g => of(g.rows[0]) && !g.old), marks = opt.marks || [];
+  /* رقم صف كل حركة: بعد كل مطابقة سابقة سطر أحمر */
+  const at = books.map(L => { let n = 4, p = 0; const rows = [], bars = []; const upto = k => { for (; p < k; p++) bars.push([n++, marks[p]]); }; L.forEach(r => { upto((r.old || marks.length + 1) - 1); rows.push(n++); }); upto(marks.length); return { rows, bars, end: n }; });
   const code = r => (r.link ? r.link.type : 'red'), docs = L => uniq(L.map(r => r.doc || 'بدون رقم')).join(' + '), side = (g, s) => g.rows.filter(r => r.side === s);
   const other = r => {
     const g = r.link; if (!g) return ''; if (g.kind === 'zero') return 'مبلغها صفر'; if (g.kind === 'tiny') return 'كسور';
@@ -44,8 +46,8 @@ function model(res, cur, opt) {
 
   const all = books[0].concat(books[1]), sum = t => total(all.filter(r => code(r) === t)), hasPool = all.some(r => code(r) === 'pool');
   const lines = [['red', 'حركات لم تقيد في الطرف الاخر'], ['diff', 'فروقات مبالغ']].concat(months.length ? [['pool', 'فرق المصاريف المجمعة']] : [], [['rev', 'قيود معكوسة'], ['ok', 'مطابق (كسور)']]).map(([k, text]) => ({ k, text, sum: sum(k) }));
-  const raw = (opt.raw || [books[0], books[1]]).map(L => L.filter(of)), at = opt.from == null ? Math.min(...res.a.concat(res.b).map(r => r.date)) : opt.from;
-  return { cur, co: opt.co, S, C: opt.C, from: at, user: opt.user || '', formulas: !!opt.formulas, books, code, other, open, months, diffs, notes, lines, gap: total(all), hasPool, raw: raw.map(L => ({ n: L.length, dr: L.reduce((s, r) => s + r.dr, 0), cr: L.reduce((s, r) => s + r.cr, 0) })), three: all.some(r => r.dr % 10 || r.cr % 10), names: S.map(s => clean('دفاتر ' + s).slice(0, 31)) };
+  const raw = (opt.raw || [books[0], books[1]]).map(L => L.filter(of)), from = opt.from == null ? Math.min(...res.a.concat(res.b).map(r => r.date)) : opt.from;
+  return { cur, co: opt.co, S, C: opt.C, from, at, user: opt.user || '', formulas: !!opt.formulas, books, code, other, open, months, diffs, notes, lines, gap: total(all), hasPool, raw: raw.map(L => ({ n: L.length, dr: L.reduce((s, r) => s + r.dr, 0), cr: L.reduce((s, r) => s + r.cr, 0) })), three: all.some(r => r.dr % 10 || r.cr % 10), names: S.map(s => clean('دفاتر ' + s).slice(0, 31)) };
 }
 function name(m) { const d = parts(m.C); return clean('مطابقة ' + m.S[0] + ' مع ' + m.S[1] + ' - ' + (/^ال/.test(m.cur) ? '' : 'ال') + m.cur + ' ' + p2(d[0]) + '.' + p2(d[1]) + '.' + d[2]) + '.xlsx'; }
 
@@ -58,7 +60,7 @@ function build(ExcelJS, m) {
   const put = (s, ref, value, o) => { const c = s.getCell(ref); o = o || {}; if (value !== null && value !== undefined && value !== '') c.value = value; c.font = font(o.size || 11, !!o.bold, o.color || ''); if (o.fill) c.fill = solid(o.fill); if (o.fmt) c.numFmt = o.fmt; if (o.al) c.alignment = o.al; if (o.box) c.border = o.box; return c; };
   const calc = (formula, value) => (m.formulas ? { formula, result: value } : value), q = n => "'" + n.replace(/'/g, "''") + "'!";
   const page = (s, row) => { s.pageSetup = Object.assign({ paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 } }, row ? { printTitlesRow: row } : {}); };
-  const span = m.books.map(L => [4, Math.max(4, L.length + 3)]);
+  const span = m.at.map(x => [4, Math.max(4, x.end - 1)]);
 
   const book = i => {
     const s = W.addWorksheet(m.names[i], { properties: { defaultRowHeight: 13.8 }, views: [{ rightToLeft: true, state: 'frozen', xSplit: 0, ySplit: 3, topLeftCell: 'A4', activeCell: 'A4' }] }), L = m.books[i];
@@ -66,13 +68,14 @@ function build(ExcelJS, m) {
     put(s, 'A1', m.co[i].name + ' - جاري ' + m.co[1 - i].name + ' - ' + m.cur, { size: 14, bold: true }); s.getRow(1).height = 17.4; put(s, 'A2', 'من ' + dm(m.from) + ' الى ' + dm(m.C));
     ['التاريخ', 'رقم القيد', 'البيان', 'العملة', 'مدين', 'دائن', 'الصافي', 'رقم القيد المقابل', 'كود'].forEach((t, j) => put(s, 'ABCDEFGHI'[j] + 3, t, { bold: true, fill: HEAD, box: BOX }));
     L.forEach((r, k) => {
-      const n = k + 4, c = m.code(r), f = FILL[c], o = m.other(r), none = !r.dr && !r.cr; put(s, 'A' + n, date(r.date), { fmt: DAY, box: BOX }); [['B', r.doc], ['C', r.memo], ['D', r.cur]].forEach(([x, t]) => put(s, x + n, t, { box: BOX }));
+      const n = m.at[i].rows[k], c = m.code(r), f = r.old ? '' : FILL[c], o = m.other(r), none = !r.dr && !r.cr; put(s, 'A' + n, date(r.date), { fmt: DAY, box: BOX }); [['B', r.doc], ['C', r.memo], ['D', r.cur]].forEach(([x, t]) => put(s, x + n, t, { box: BOX }));
       put(s, 'E' + n, r.dr || none ? v(r.dr) : null, { fmt: NUM, box: BOX, fill: r.dr || none ? f : '' }); put(s, 'F' + n, r.cr ? v(r.cr) : null, { fmt: NUM, box: BOX, fill: r.cr ? f : '' }); put(s, 'G' + n, calc('ROUND(E' + n + '-F' + n + ',3)', v(r.net)), { fmt: NUM, box: BOX });
       const long = o.length > 24; put(s, 'H' + n, o, { box: BOX, al: long ? { vertical: 'top', wrapText: true } : null }); if (long) s.getRow(n).height = 14.4 * wrap(o, 28); put(s, 'I' + n, c, { box: BOX });
     });
-    s.autoFilter = 'A3:I' + (L.length + 3); put(s, 'A' + (L.length + 4), 'تمت المطابقة الى هنا بتاريخ ' + dm(m.C), { bold: true, color: RED }); return s;
+    m.at[i].bars.forEach(([n, x]) => put(s, 'A' + n, 'تمت المطابقة الى هنا بتاريخ ' + dm(x.cut) + '، والفارق وقتها ' + (v((x.cur[m.cur] || { gap: 0 }).gap)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 }), { bold: true, color: RED }));
+    s.autoFilter = 'A3:I' + (m.at[i].end - 1); put(s, 'A' + m.at[i].end, 'تمت المطابقة الى هنا بتاريخ ' + dm(m.C), { bold: true, color: RED }); return s;
   };
-  book(0); const s = book(1); let n = m.books[1].length + 7;
+  book(0); const s = book(1); let n = m.at[1].end + 3;
 
   /* تحت دفاتر الشركة الثانية */
   const band = (text, fill) => { s.mergeCells('A' + n + ':H' + n); put(s, 'A' + n, text, { size: 13, bold: true, fill, al: { horizontal: 'center' } }); s.getRow(n).height = 16.8; n++; };
@@ -135,14 +138,14 @@ function verify(XLSX, data, m) {
 
   /* الورقتان: كل سطر كما هو في الكشف الأصلي */
   const net = [0, 0]; m.names.forEach((s, i) => {
-    const L = m.books[i], end = L.length + 4; let dr = 0, cr = 0; if (!/^تمت المطابقة الى هنا/.test(text(s, 'A' + end))) say('ورقة ' + s + ': عدد الصفوف غير صحيح');
-    L.forEach((r, k) => { const n = k + 4, E = num(s, 'E' + n), F = num(s, 'F' + n), g = at(s, 'G' + n); dr += E; cr += F; if (!g || g.t !== 'n') { say('ورقة ' + s + ': الصافي فارغ في الصف ' + n); return; } net[i] += g.v; const d = at(s, 'A' + n), paint = at(s, (r.dr || !r.cr ? 'E' : 'F') + n); if (!near(E, v(r.dr)) || !near(F, v(r.cr)) || !near(g.v, E - F) || text(s, 'B' + n) !== String(r.doc) || text(s, 'I' + n) !== m.code(r)) say('ورقة ' + s + ': الصف ' + n + ' لا يطابق الكشف'); if (!d || d.t !== 'n' || d.v !== r.date + 25569) say('ورقة ' + s + ': التاريخ في الصف ' + n + ' غير صحيح'); if (!paint || !paint.s || !paint.s.fgColor || !FILL[m.code(r)].endsWith(paint.s.fgColor.rgb)) say('ورقة ' + s + ': لون الصف ' + n + ' غير صحيح'); if (r.link ? !text(s, 'H' + n) : text(s, 'H' + n)) say('ورقة ' + s + ': القيد المقابل في الصف ' + n + ' غير صحيح'); });
+    const L = m.books[i], end = m.at[i].end; m.at[i].bars.forEach(([n]) => { if (!/^تمت المطابقة الى هنا.*والفارق وقتها/.test(text(s, 'A' + n))) say('ورقة ' + s + ': سطر المطابقة السابقة ناقص'); }); let dr = 0, cr = 0; if (!/^تمت المطابقة الى هنا/.test(text(s, 'A' + end))) say('ورقة ' + s + ': عدد الصفوف غير صحيح');
+    L.forEach((r, k) => { const n = m.at[i].rows[k], E = num(s, 'E' + n), F = num(s, 'F' + n), g = at(s, 'G' + n); dr += E; cr += F; if (!g || g.t !== 'n') { say('ورقة ' + s + ': الصافي فارغ في الصف ' + n); return; } net[i] += g.v; const d = at(s, 'A' + n), paint = at(s, (r.dr || !r.cr ? 'E' : 'F') + n); if (!near(E, v(r.dr)) || !near(F, v(r.cr)) || !near(g.v, E - F) || text(s, 'B' + n) !== String(r.doc) || text(s, 'I' + n) !== m.code(r)) say('ورقة ' + s + ': الصف ' + n + ' لا يطابق الكشف'); if (!d || d.t !== 'n' || d.v !== r.date + 25569) say('ورقة ' + s + ': التاريخ في الصف ' + n + ' غير صحيح'); if (r.old ? paint && paint.s && paint.s.fgColor && paint.s.fgColor.rgb : !paint || !paint.s || !paint.s.fgColor || !FILL[m.code(r)].endsWith(paint.s.fgColor.rgb)) say('ورقة ' + s + ': لون الصف ' + n + ' غير صحيح'); if (r.link ? !text(s, 'H' + n) : text(s, 'H' + n)) say('ورقة ' + s + ': القيد المقابل في الصف ' + n + ' غير صحيح'); });
     const R = m.raw[i]; if (R.n !== L.length || !near(dr, v(R.dr)) || !near(cr, v(R.cr))) say('ورقة ' + s + ': المجاميع لا تساوي كشف الشركة');
     const f = wb.files && wb.files['xl/worksheets/sheet' + (i + 1) + '.xml'], c = f && (f.content || f._data || f), xml = c ? new TextDecoder().decode(c.getContent ? c.getContent() : c) : ''; if (!/<pane [^>]*ySplit="3"[^>]*>/.test(xml) || !/<pane [^>]*topLeftCell="A4"/.test(xml)) say('ورقة ' + s + ': التجميد ليس عند A4');
   });
 
   /* الملخص والقوائم تحت الشركة الثانية */
-  const s = m.names[1], last = XLSX.utils.decode_range(wb.Sheets[s]['!ref']).e.r + 1, find = (re, from) => { for (let i = from; i <= last; i++) if (re.test(text(s, 'A' + i))) return i; return 0; }, base = m.books[1].length + 5, sums = {};
+  const s = m.names[1], last = XLSX.utils.decode_range(wb.Sheets[s]['!ref']).e.r + 1, find = (re, from) => { for (let i = from; i <= last; i++) if (re.test(text(s, 'A' + i))) return i; return 0; }, base = m.at[1].end + 1, sums = {};
   m.lines.forEach(l => { const i = find(new RegExp('^' + l.text.replace(/[()]/g, '\\$&') + '$'), base); sums[l.k] = i ? num(s, 'D' + i) : NaN; if (!near(sums[l.k], v(l.sum))) say('سطر «' + l.text + '» في الملخص غير صحيح'); });
   const g = find(/^الفارق الاجمالي$/, base), gap = g ? num(s, 'D' + g) : NaN, raw = v(m.raw[0].dr - m.raw[0].cr + m.raw[1].dr - m.raw[1].cr); if (!near(gap, raw) || !near(net[0] + net[1], raw)) say('الفارق الإجمالي لا يساوي فارق الكشفين');
   if (!near(Object.keys(sums).reduce((q, k) => q + sums[k], 0), gap)) say('مجموع أسطر الملخص لا يساوي الفارق الإجمالي');

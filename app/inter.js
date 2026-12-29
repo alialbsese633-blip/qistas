@@ -5,9 +5,9 @@
   try {
     const home = await Api.call('home'), of = k => home.companies.find(x => x.code === q.get(k)), a = of('a'), b = of('b');
     if (!a || !b || a === b) return say('هذه المطابقة تحتاج صلاحية على الشركتين معاً', './', 'الصفحة الرئيسية');
-    if (home.user.level === 'view') return say('صلاحيتك عرض فقط، ولا توجد مطابقة محفوظة لعرضها', './', 'الصفحة الرئيسية');
+    if (!home.pairs) return say('قاعدة قسطاس تحتاج تحديثاً قبل استخدام مطابقة الجواري', './', 'الصفحة الرئيسية');
     window.CTX = { a, b, all: home.companies.map(c => ({ code: c.code, name: c.name, full: c.full })), user: home.user.name };
     document.getElementById('title').textContent = 'مطابقة الجاري بين ' + a.name + ' و' + b.name; document.title = a.name + ' و' + b.name + ' | قسطاس'; document.getElementById('home').href = './#c/' + encodeURIComponent(a.code);
-    for (const f of ['inter-read', 'inter-engine', 'inter-review', 'inter-app']) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'app/' + f + '.js'; s.onload = ok; s.onerror = () => no(new Error('تعذّر تحميل الصفحة. أعد المحاولة')); document.head.appendChild(s); });
+    for (const f of ['store', 'inter-read', 'inter-engine', 'inter-review', 'inter-keep', 'inter-store', 'inter-app']) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'app/' + f + '.js'; s.onload = ok; s.onerror = () => no(new Error('تعذّر تحميل الصفحة. أعد المحاولة')); document.head.appendChild(s); });
   } catch (e) { const out = e.code === 'auth' || e.code === 'must' || e.code === 'setup'; say(e.message, out ? './' : location.href, out ? 'الصفحة الرئيسية' : 'إعادة المحاولة'); }
 })();
