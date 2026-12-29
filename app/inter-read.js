@@ -171,7 +171,8 @@ function finish(r, src, opt) {
   if (over && !bad.length) { const a = rows.reduce((s, x) => s + x.dr, 0), b = rows.reduce((s, x) => s + x.cr, 0); totalOk = Math.abs(a - over.dr) <= 5 && Math.abs(b - over.cr) <= 5; if (!totalOk) problems.push({ line: over.line, why: 'إجمالي الملف لا يساوي مجموع الأسطر المقروءة. مدين: ' + money(over.dr) + ' مقابل ' + money(a) + '، دائن: ' + money(over.cr) + ' مقابل ' + money(b), text: '' }); }
   if (r.lines !== null && rows.length + bad.length + r.totals.length + r.blank !== r.lines) problems.push({ line: 0, why: 'عدد المقروء لا يساوي عدد أسطر الملف', text: '' });
   const z = rows.filter(x => x.flag === 'zero').length, t = rows.filter(x => x.flag === 'tiny').length;
-  if (z) notes.push(z + ' حركة مبلغها صفر. قُرئت ولم تُحذف'); if (t) notes.push(t + ' حركة مبلغها 0.01 أو أقل. قُرئت ولم تُحذف');
+  const n = k => (k === 1 ? 'حركة واحدة' : k === 2 ? 'حركتان' : k <= 10 ? k + ' حركات' : k + ' حركة');
+  if (z) notes.push(n(z) + ' مبلغها صفر. قُرئت ولم تُحذف'); if (t) notes.push(n(t) + ' مبلغها 0.01 أو أقل. قُرئت ولم تُحذف');
   unknown.forEach(n => notes.push('عملة غير معروفة «' + n + '». ستظهر باسمها'));
   if (r.order === 'mdy') notes.push('التواريخ في هذا الملف مكتوبة بترتيب شهر/يوم، وقُرئت على هذا الأساس');
   const days = rows.map(x => x.date), lo = days.reduce((a, b) => Math.min(a, b), Infinity), hi = days.reduce((a, b) => Math.max(a, b), -Infinity);

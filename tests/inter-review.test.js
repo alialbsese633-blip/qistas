@@ -1,0 +1,31 @@
+/* اختبارات قرارات المستخدم في مطابقة الجواري. كل الأسماء والأرقام وهمية.  node tests/inter-review.test.js */
+const path = require('path'), at = f => require(path.join(path.dirname(__dirname), 'app', f)), I = at('inter-engine.js'), V = at('inter-review.js');
+let ok = 0, bad = 0; const is = (name, got, want) => { const a = JSON.stringify(got), b = JSON.stringify(want); if (a === b) ok++; else { bad++; console.log('✗ ' + name + '\n   النتيجة: ' + a + '\n   المتوقع: ' + b); } };
+const D = 20453, S = ['النخيل', 'المرجان'], rows = (side, L) => L.map((x, i) => { const k = Math.round(x[2] * 1000); return { line: i + 2, id: '', acct: '', doc: x[0], date: D + x[1], type: '', memo: x[3], cur: x[4] || 'يمني', dr: Math.max(k, 0), cr: Math.max(-k, 0), net: k, key: 'k' + i, side }; });
+const A = rows(0, [['JVA1', 1, 45000, 'حوالة عبر الصراف اشعار 700100'], ['JVA2', 2, -8250, 'سداد فاتورة رقم 700200'], ['JVA3', 5, 77000, 'حوالة لم تصل بعد اشعار 700300'], ['501', 6, 1200, 'أجرة نقل بضاعة'], ['502', 7, 3400, 'قيمة بترول سيارة'], ['503', 8, 5600, 'حمالة نازل كراتين'], ['504', 9, 2300, 'قيمة ديزل سيارة'], ['505', 10, 4100, 'أجرة تنظيف مخزن'], ['506', 11, 1900, 'قيمة قرطاسية'], ['JVA9', 3, 500, 'دفعة', 'سعودي']]);
+const B = rows(1, [['JVB1', 1, -45000, 'حوالة عبر الصراف اشعار 700100'], ['JVB2', 2, 8200, 'سداد فاتورة رقم 700200'], ['JVB3', 28, -18500, 'مقابل مصاريف الشركة لشهر كامل'], ['JVB4', 30, -77000, 'تسوية متأخرة'], ['JVB9', 3, -500, 'مبلغ', 'سعودي']]);
+const res = I.match(A, B, { keep: true }), p = V.pack(res), st = V.open(p), one = (s, d) => (s ? st.b : st.a).find(r => r.doc === d), k = (...L) => L.map(([s, d]) => V.id(one(s, d))), shape = () => st.links.map(g => g.type + ':' + g.rows.map(r => r.doc).join('+')).sort().join(' '), good = () => I.check(st, A, B);
+const first = shape(); is('النقل لا يغيّر النتيجة', [st.links.length, st.open.length, good()], [res.links.length, res.open.length, []]); JSON.parse(JSON.stringify(p)); structuredClone(p);
+
+is('فك ربط', [V.act(st, { t: 'cut', rows: V.ids(one(0, 'JVA1').link) }), one(0, 'JVA1').link, one(0, 'JVA1').checked.text, st.open.includes(one(1, 'JVB1')), good()], ['', null, ['كانت مربوطة مع JVB1 وفككت الربط أنت'], true, []]);
+is('ربط يدوي', [V.act(st, { t: 'tie', rows: k([0, 'JVA1'], [1, 'JVB1']) }), one(0, 'JVA1').link.type, one(0, 'JVA1').link.conf, one(0, 'JVA1').link.done, good()], ['', 'ok', 'user', true, []]);
+is('تراجع مرتين يرجع كل شيء', [V.undo(st), V.undo(st), V.undo(st), shape() === first, one(0, 'JVA1').checked === undefined || one(0, 'JVA1').link !== null], [true, true, false, true, true]);
+
+const n0 = st.ops.length; is('فرق مبلغ دون تأكيد مرفوض', [V.act(st, { t: 'tie', rows: k([0, 'JVA1'], [1, 'JVB2'], [1, 'JVB1']) }), st.ops.length, shape() === first], ['لم تؤكد أنه فرق مبلغ', n0, true]); is('وبعد التأكيد يُقبل', [V.act(st, { t: 'tie', diff: true, rows: k([0, 'JVA1'], [1, 'JVB1'], [1, 'JVB2']) }), one(0, 'JVA1').link.type, one(0, 'JVA2').link, good()], ['', 'diff', null, []]); V.undo(st);
+is('عملتان', V.judge([one(0, 'JVA9'), one(1, 'JVB1')]).type, null); is('شركة واحدة ومجموعها ليس صفراً', V.judge([one(0, 'JVA1'), one(0, 'JVA3')]).type, null); is('حركة واحدة', V.judge([one(0, 'JVA1')]).why, 'اختر حركتين أو أكثر');
+is('العداد الحي', (j => [j.a, j.b, j.sum, j.type])(V.judge([one(0, 'JVA1'), one(1, 'JVB1')])), [45000000, -45000000, 0, 'ok']); is('روابط ستنفك', V.breaks([one(0, 'JVA1'), one(0, '501')]).length, 1);
+
+const pool = one(0, '501').link; is('المصاريف مربوطة', [pool.kind, pool.rows.length], ['pool', 7]); is('إخراج سند من المجموعة لا يفكها', [V.act(st, { t: 'cut', rows: k([0, '501']) }), one(0, '502').link.rows.length, one(0, '502').link.type, one(0, '502').link.sum, one(0, '501').link, good()], ['', 6, 'pool', -1200000, null, []]);
+is('وتظهر في «يحتاج نظرك»', V.needs(st, 'يمني').look.some(x => x.g && x.g.kind === 'pool'), true); V.undo(st); is('فك المجموعة كلها', [V.act(st, { t: 'cut', rows: V.ids(one(0, '501').link) }), one(1, 'JVB3').link, good()], ['', null, []]); V.undo(st);
+
+const L0 = V.needs(st).look.length, sr = one(0, 'JVA9').link; is('المحتمل يحتاج نظرك', V.needs(st, 'سعودي').look.length, 1); is('موافقة', [V.act(st, { t: 'yes', rows: V.ids(sr) }), V.needs(st).look.length, I.summary(st)['سعودي'].state], ['', L0 - 1, 'مطابق حركة بحركة']); is('التراجع يعيده', [V.undo(st), V.needs(st).look.length], [true, L0]);
+is('موافقة على ربط تغيّر', [V.act(st, { t: 'yes', rows: k([0, 'JVA1']) }), shape() === first], ['تغيّر الربط الذي وافقت عليه', true]); is('ملاحظة', [V.act(st, { t: 'note', rows: V.ids(sr), text: 'اسأل الصندوق' }), one(0, 'JVA9').link.say], ['', 'اسأل الصندوق']);
+is('عدة قرارات خطوة واحدة', [V.act(st, [{ t: 'yes', rows: V.ids(one(0, 'JVA9').link) }, { t: 'yes', rows: V.ids(one(0, 'JVA1').link) }]), V.undo(st), one(0, 'JVA1').link.done, one(0, 'JVA9').link.say], ['', true, false, 'اسأل الصندوق']);
+is('إعادة التطبيق على نسخة جديدة', (x => [x.skipped.length, x.a.find(r => r.doc === 'JVA9').link.say])(V.open(p, st.ops)), [0, 'اسأل الصندوق']); is('قرار لحركة اختفت', V.open(p, [{ t: 'yes', rows: ['0|x'], step: 1 }]).skipped.length, 1); V.undo(st);
+
+V.act(st, { t: 'cut', rows: V.ids(one(0, 'JVA2').link) }); is('مفكوكة تحتاج نظراً ثم تأكيد أنها لم تقيد', [V.needs(st).look.some(x => x.r === one(0, 'JVA2')), V.act(st, { t: 'yes', rows: k([0, 'JVA2']) }), V.needs(st).look.some(x => x.r === one(0, 'JVA2'))], [true, '', false]); V.undo(st); V.undo(st);
+const ln = V.lines(st, 'يمني', S); is('الخلاصة تساوي الفارق', [ln.sum, ln.gap], [V.total(st.all.filter(r => r.cur === 'يمني')), V.total(st.all.filter(r => r.cur === 'يمني'))]);
+is('بحث', ['45000', '45,000', '8250', 'صراف حواله', 'JVB3', '45001', ''].map(q => st.all.filter(V.finder(q)).length), [2, 2, 1, 2, 1, 0, 15]);
+is('اشرح لي', [V.explain(one(0, 'JVA2').link, S)[1].startsWith('الفرق بينهما 50.00 يمني'), V.explain(one(0, 'JVA1').link, S)[0], /غير مقيد/.test(st.all.map(r => V.explain(r, S).join(' ')).join(' '))], [true, 'JVA1 في دفاتر النخيل بصافي مدين 45,000.00 يمني، يقابله JVB1 في دفاتر المرجان بصافي دائن 45,000.00 يمني.', false]);
+const op = res.options(res.a.find(r => r.doc === 'JVA3'), 3); is('البدائل', [op.length > 0, op.every(o => o.row.startsWith('1|'))], [true, true]);
+console.log('نجح ' + ok + '، فشل ' + bad); process.exitCode = bad ? 1 : 0;

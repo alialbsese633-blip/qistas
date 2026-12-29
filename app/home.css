@@ -45,3 +45,6 @@ dialog.form{width:min(500px,94vw);max-height:92vh;overflow:auto}
 @media (max-width:700px){.cos,.accts{grid-template-columns:1fr}.head h2{font-size:22px}.head .push{margin-inline-start:0}.gate form{padding:26px 22px}.top .brand b{font-size:20px}
   .users thead{display:none}.users tr{display:block;padding:12px 14px;border-bottom:1px solid var(--line)}.users td{display:block;border:0;padding:3px 0}}
 @media (prefers-reduced-motion:no-preference){.beam .a{transition:transform .5s ease-out}}
+
+/* مطابقات الجواري */
+.head.second{margin-top:44px}.head.second h2{font-size:21px}

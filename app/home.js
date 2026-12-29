@@ -75,7 +75,12 @@ function list() {
 }
 function company(c) {
   return '<p class="crumb"><a class="link" href="#">كل الشركات</a></p><div class="head"><div class="id">' + badge(c) + '<div><h3>' + esc(c.name) + '</h3><p>' + esc(c.full) + '</p></div></div>' + (boss() ? '<div class="push"><button class="btn" data-a="co" data-c="' + esc(c.code) + '">تعديل الشركة</button></div>' : '') + '</div><div class="accts">' +
-    c.banks.map(b => { const l = last[c.code + '-' + b.id]; return '<a class="acct" href="bank.html?c=' + encodeURIComponent(c.code) + '&b=' + encodeURIComponent(b.id) + '">' + beam(stateOf(c, b)) + '<h3>' + esc(b.name) + '</h3><p class="say">' + say(c, b) + '</p>' + (l && l.cut ? '<p>اعتمدها ' + esc(l.by) + '، ' + esc(l.at) + '</p>' : '') + '</a>'; }).join('') + (boss() ? '<button class="acct add" data-a="bank" data-c="' + esc(c.code) + '">إضافة بنك</button>' : '') + '</div>';
+    c.banks.map(b => { const l = last[c.code + '-' + b.id]; return '<a class="acct" href="bank.html?c=' + encodeURIComponent(c.code) + '&b=' + encodeURIComponent(b.id) + '">' + beam(stateOf(c, b)) + '<h3>' + esc(b.name) + '</h3><p class="say">' + say(c, b) + '</p>' + (l && l.cut ? '<p>اعتمدها ' + esc(l.by) + '، ' + esc(l.at) + '</p>' : '') + '</a>'; }).join('') + (boss() ? '<button class="acct add" data-a="bank" data-c="' + esc(c.code) + '">إضافة بنك</button>' : '') + '</div>' + pairs(c);
+}
+/* الجاري بين هذه الشركة وكل شركة أخرى ضمن الصلاحية. ترتيب الطرفين ثابت، فالمطابقة نفسها تُفتح من أي الشركتين */
+function pairs(c) {
+  const rest = companies.filter(x => x !== c); if (!rest.length || user.level === 'view') return '';
+  return '<div class="head second"><div><h2>مطابقات الجواري</h2><p>الحساب الجاري بين ' + esc(c.name) + ' والشركات الأخرى.</p></div></div><div class="cos">' + rest.map(x => { const p = companies.indexOf(x) < companies.indexOf(c) ? [x, c] : [c, x]; return '<a class="firm pairing" href="inter.html?a=' + encodeURIComponent(p[0].code) + '&b=' + encodeURIComponent(p[1].code) + '"><div class="id">' + badge(x) + '<div><h3>مع ' + esc(x.name) + '</h3><p>ارفع كشفي الجاري لتبدأ المطابقة</p></div></div></a>'; }).join('') + '</div>';
 }
 async function people() {
   if (!users) { app.innerHTML = '<p class="empty">جارٍ فتح قائمة المستخدمين</p>'; try { users = (await Api.call('users')).users; } catch (e) { app.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; return; } if (location.hash !== '#users') return; }

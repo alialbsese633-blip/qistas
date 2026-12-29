@@ -15,7 +15,7 @@ const byDate = (x, y) => x.date - y.date || x.line - y.line;
 /* ---------- ما سيُكتب، محسوباً قبل الرسم ---------- */
 /* opt: { co: [{ name, short }, { name, short }], C: تاريخ المطابقة, from, user, formulas, raw: [أ, ب], done: ربط أو حركة وافق عليها المستخدم } */
 function model(res, cur, opt) {
-  const S = opt.co.map(c => c.short || c.name), done = opt.done || (() => false), of = r => r.cur === cur, books = [res.a, res.b].map(L => L.filter(of).sort((x, y) => x.line - y.line)), links = res.links.filter(g => of(g.rows[0]));
+  const S = opt.co.map(c => c.short || c.name), done = opt.done || (x => !!x.done), of = r => r.cur === cur, books = [res.a, res.b].map(L => L.filter(of).sort((x, y) => x.line - y.line)), links = res.links.filter(g => of(g.rows[0]));
   const code = r => (r.link ? r.link.type : 'red'), docs = L => uniq(L.map(r => r.doc || 'بدون رقم')).join(' + '), side = (g, s) => g.rows.filter(r => r.side === s);
   const other = r => {
     const g = r.link; if (!g) return ''; if (g.kind === 'zero') return 'مبلغها صفر'; if (g.kind === 'tiny') return 'كسور';
@@ -38,6 +38,9 @@ function model(res, cur, opt) {
   /* ما يحتاج نظرة قبل الاعتماد: ربط دليله ضعيف، أو فرق كبير، أو معلّق فيه شك */
   const notes = []; links.filter(g => g.kind !== 'pool' && !done(g) && (g.conf === 'maybe' || (g.type === 'diff' && g.note))).forEach(g => g.rows.forEach((r, i) => notes.push(Object.assign(line(r), { first: !i, why: [g.type === 'diff' ? 'فرق مبلغ' : 'مربوط بدليل ضعيف', g.note || g.why].join('، ') }))));
   books.forEach(L => L.filter(r => !r.link && r.checked && r.checked.doubt && !done(r)).forEach(r => notes.push(Object.assign(line(r), { first: true, why: r.checked.text.filter(t => !/^(ليست|لم تُعكس|رقم مرجعها غير|المبلغ غير)|بدليل أقوى$/.test(t)).join('، ') }))));
+
+  /* ملاحظات كتبها المستخدم بنفسه */
+  links.filter(g => g.say).forEach(g => g.rows.slice(0, 6).forEach((r, i) => notes.push(Object.assign(line(r), { first: !i, why: g.say })))); books.forEach(L => L.filter(r => !r.link && r.say).forEach(r => notes.push(Object.assign(line(r), { first: true, why: r.say }))));
 
   const all = books[0].concat(books[1]), sum = t => total(all.filter(r => code(r) === t)), hasPool = all.some(r => code(r) === 'pool');
   const lines = [['red', 'حركات لم تقيد في الطرف الاخر'], ['diff', 'فروقات مبالغ']].concat(months.length ? [['pool', 'فرق المصاريف المجمعة']] : [], [['rev', 'قيود معكوسة'], ['ok', 'مطابق (كسور)']]).map(([k, text]) => ({ k, text, sum: sum(k) }));
@@ -89,7 +92,7 @@ function build(ExcelJS, m) {
   [0, 1].forEach(i => { band((i ? 'ثالثاً' : 'ثانياً') + ': حركات قيدتها ' + m.S[i] + ' ولم تقيد في ' + m.S[1 - i], YELLOW); row(['التاريخ', 'رقم القيد', 'البيان', 'العملة', 'المبلغ', '', '', 'المشكلة'], { bold: true }); m.open[i].forEach(x => row([date(x.date), x.doc, x.memo, m.cur, v(x.net), '', '', x.why])); if (!m.open[i].length) none(); n++; });
   band('رابعاً: حركات فيها فرق مبلغ', YELLOW); row(['التاريخ', 'قيد ' + m.S[0], 'البيان', 'العملة', 'مبلغ ' + m.S[0], 'مبلغ ' + m.S[1], 'الفرق', 'قيد ' + m.S[1]], { bold: true });
   m.diffs.forEach(x => row([date(x.date), x.a, x.memo, m.cur, x.na === null ? null : v(x.na), x.nb === null ? null : v(x.nb), calc('ROUND(E' + n + '+F' + n + ',3)', v(x.sum)), x.b], { fill: x.big ? YELLOW : '', memo: x.why ? WHY : '' })); if (!m.diffs.length) none();
-  if (m.notes.length) { n++; band('ملاحظات: حركات تحتاج مراجعة قبل الاعتماد', YELLOW); row(['التاريخ', 'رقم القيد', 'البيان', 'العملة', 'المبلغ', '', '', 'الملاحظة'], { bold: true, wide: true }); m.notes.forEach(x => row([date(x.date), x.doc, x.memo, m.cur, v(x.net), '', '', x.first ? x.why : ''], { wide: true })); }
+  if (m.notes.length) { n++; band('ملاحظات', YELLOW); row(['التاريخ', 'رقم القيد', 'البيان', 'العملة', 'المبلغ', '', '', 'الملاحظة'], { bold: true, wide: true }); m.notes.forEach(x => row([date(x.date), x.doc, x.memo, m.cur, v(x.net), '', '', x.first ? x.why : ''], { wide: true })); }
 
   /* المصاريف المجمعة */
   if (m.months.length) {

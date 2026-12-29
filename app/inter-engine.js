@@ -73,7 +73,7 @@ function evidence(a, b, W) {
   else if (sim >= 0.3) { e += sim * Math.min(10, common / 2); if (sim >= 0.8) { why.push('بيان متطابق تقريباً'); if (common >= 14) strong = true; } else why.push('بيان متشابه'); }
   else if (common >= 4) e += Math.min(3, common / 4); // كلمات مشتركة قليلة داخل بيانين طويلين
   const gap = Math.abs(a.date - b.date); e += gap === 0 ? 3 : gap <= 3 ? 2 : gap <= 10 ? 1 : gap <= 31 ? 0 : -Math.min(6, (gap - 31) / 15);
-  why.push(gap ? 'فارق ' + gap + ' يوم' : 'نفس التاريخ');
+  why.push(gap ? 'فارق ' + (gap === 1 ? 'يوم واحد' : gap === 2 ? 'يومين' : gap <= 10 ? gap + ' أيام' : gap + ' يوماً') : 'نفس التاريخ');
   const only = W.amts.get('0' + a.cur + a.net) === 1 && W.amts.get('1' + b.cur + -b.net) === 1, fig = figures(a.net);
   if (only) { e += Math.min(5, 1 + fig * 0.8); why.push('المبلغ لم يتكرر في الدفترين'); }
   if (a.net + b.net !== 0) { e -= 2; why.push('فرق كسور 0.01'); }
@@ -369,7 +369,13 @@ function match(A, B, opt) {
 
   const end = Math.max(...all.map(r => r.date), 0), open = all.filter(free); open.forEach(r => { r.checked = verdict(r, end); });
   links.forEach((g, i) => { g.id = i + 1; });
-  return { a: sides[0], b: sides[1], links, open, halted };
+  const out = { a: sides[0], b: sides[1], links, open, halted };
+  /* أفضل البدائل لحركة: نفس المبلغ أولاً، ثم ما يشبهها ومبلغه مختلف. للعرض فقط ولا يغيّر شيئاً */
+  if (opt.keep) out.options = (r, n) => {
+    const now = new Set(r.link ? r.link.rows : []), c = sides[1 - r.side].filter(x => x.cur === r.cur && x.net * r.net < 0 && !now.has(x)).map(x => ({ x, same: Math.abs(x.net + r.net) <= TOL, v: look(r, x) })).filter(o => (o.same ? o.v.gap <= 60 : o.v.e >= 5 && o.v.gap <= 45));
+    return c.sort((p, q) => (q.v.e + (q.same ? 6 : 0) + (free(q.x) ? 3 : 0)) - (p.v.e + (p.same ? 6 : 0) + (free(p.x) ? 3 : 0)) || order(p.x, q.x)).slice(0, n || 3).map(o => ({ row: o.x.side + '|' + o.x.key, same: o.same, why: o.v.why.concat(o.v.against.map(t => 'انتبه: ' + t)).join('، ') }));
+  };
+  return out;
 }
 /* أصغر مجموعة مجموعها يساوي الهدف تماماً. count عدد الحلول بنفس الحجم: أكثر من واحد يعني أننا لا نختار بصمت */
 function subset(items, target) {
@@ -398,7 +404,7 @@ function combos(items, target, max, limit) {
 
 /* خلاصة كل عملة. تساوي الإجمالي لا يعني أن كل حركة لها مقابل، فلا نكتب «مطابق» وحدها */
 function summary(res) {
-  const out = {}; res.a.concat(res.b).forEach(r => { const c = out[r.cur] = out[r.cur] || { a: 0, b: 0, gap: 0, ok: 0, rev: 0, diff: 0, pool: 0, red: 0, review: 0, loose: 0 }; c[r.side ? 'b' : 'a']++; c.gap += r.net; c[r.link ? r.link.type : 'red']++; if (r.link ? r.link.conf === 'maybe' : r.checked.doubt) c.review++; if (r.link && r.link.kind === 'pool' && !r.link.detail) c.loose++; });
+  const out = {}; res.a.concat(res.b).forEach(r => { const c = out[r.cur] = out[r.cur] || { a: 0, b: 0, gap: 0, ok: 0, rev: 0, diff: 0, pool: 0, red: 0, review: 0, loose: 0 }; c[r.side ? 'b' : 'a']++; c.gap += r.net; c[r.link ? r.link.type : 'red']++; if (r.link ? r.link.conf === 'maybe' && !r.link.done : r.checked.doubt && !r.done) c.review++; if (r.link && r.link.kind === 'pool' && !r.link.detail) c.loose++; });
   Object.keys(out).forEach(k => { const c = out[k], full = !c.diff && !c.pool && !c.red && !c.loose && !c.review; c.state = Math.abs(c.gap) > TOL ? 'غير مطابق' : full ? 'مطابق حركة بحركة' : 'مطابق بالإجمالي'; }); return out;
 }
 

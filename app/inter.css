@@ -1,0 +1,51 @@
+/* مطابقة الجواري. ألوان الحالات هنا هي نفسها في ملف الإكسل */
+:root{--s-ok:#c6efce;--s-diff:#ffeb9c;--s-red:#ffc7ce;--s-rev:#d9d9d9;--s-pool:#bdd7ee}
+.st{display:inline-block;padding:0 10px;border-radius:4px;font-size:12.5px;font-weight:500;color:var(--ink)}
+.st.ok{background:var(--s-ok);font-weight:500;color:var(--ink)}.st.diff{background:var(--s-diff)}.st.red{background:var(--s-red)}.st.rev{background:var(--s-rev)}.st.pool{background:var(--s-pool)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+textarea{font:inherit;color:inherit;width:100%;border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-top:10px;resize:vertical}
+progress{width:min(320px,80%);height:8px;margin:14px 0;accent-color:var(--book)}
+
+/* الأسئلة والتأكيد قبل المطابقة */
+.ask,.confirm{background:var(--paper);border:1px solid var(--line);padding:20px 24px;margin-top:22px}.ask h3,.confirm h3{font-size:17px;font-weight:600}
+.ask p{color:var(--mute)}.ask .go{margin-top:14px}.ask select{border:1px solid var(--line);border-radius:6px;padding:7px 10px;background:var(--paper);min-width:150px;max-width:240px}
+.confirm .say{font-size:17px;margin:4px 0 14px;max-width:75ch}.confirm .wrap{margin-top:6px}
+.gaps small,.accs small{display:block;color:var(--mute);font-size:12.5px;font-weight:400}.gaps td.num small{direction:rtl}
+.accs{margin:0 0 14px;padding:0;border:0}.accs label{display:flex;gap:10px;padding:6px 0}.accs span{min-width:0;overflow-wrap:anywhere}
+.hints{margin:12px 0 0;padding-inline-start:20px;color:var(--mute);font-size:13px}
+
+/* بطاقات العملات */
+.unsaved{background:var(--warn-tint);color:var(--warn);padding:8px 16px;margin-bottom:18px;font-weight:500}
+.curs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));background:var(--paper);border:1px solid var(--line);margin-bottom:18px}
+.curs button{border:0;border-inline-end:1px solid var(--line);border-bottom:4px solid transparent;background:none;text-align:start;padding:14px 14px;display:flex;flex-direction:column;gap:1px}
+.curs button:hover{background:var(--ground)}.curs button[aria-pressed=true]{background:var(--bank-tint);border-bottom-color:var(--bank)}
+.curs .nm{font-weight:600}.curs b{font-size:21px;font-weight:600;line-height:1.5}.curs b .num{display:inline-block}.curs small{color:var(--mute);font-size:12.5px;margin-top:4px}.curs .stt{font-size:13px}
+.find{margin-bottom:16px}.find input[type=search]{padding:10px 14px}
+.foot{color:var(--mute);margin:0 0 12px;max-width:80ch}.why+.foot{margin-top:12px}.more-btn{text-align:center;margin-top:16px}
+
+/* بطاقة الربط: دفتران متقابلان */
+.pair{background:var(--paper);border:1px solid var(--line);padding:14px 18px;margin-bottom:12px}
+.pair header{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-bottom:8px}.pair .cf{color:var(--mute);font-size:13px}
+.two{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.half{padding:10px 0;min-width:0;padding-inline-end:18px}.half+.half{border-inline-start:1px solid var(--line);padding-inline:18px 0}
+.half h4,.alt h4{margin:0;font-size:13px;font-weight:500;color:var(--mute);display:flex;justify-content:space-between;gap:12px}
+.pair ul{list-style:none;margin:0;padding:0}.pair li{display:flex;justify-content:space-between;gap:16px;padding:5px 0}.pair li>div:first-child{min-width:0;overflow-wrap:anywhere}.pair li p{color:var(--mute);font-size:13.5px}.pair li>.num,.pair .en .num{font-weight:600}
+.pair .link{font-size:12.5px}.nil{color:var(--mute);padding:5px 0}.rs{margin-top:10px;max-width:90ch}.rs b{font-weight:600;color:var(--warn)}.mine{color:var(--book-ink);font-weight:500}
+.qn{font-weight:600;margin-top:8px}.bts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.bts .btn{padding:5px 13px}
+.tell{background:var(--book-tint);padding:10px 16px;margin-top:12px;font-size:15px;max-width:90ch}.tell p+p{margin-top:4px}
+.alt{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.alt .en{display:grid;gap:4px;justify-items:end;align-content:start}.alt .raw{font-size:12.5px}
+.info summary{font-weight:500}.info .btn{margin-bottom:12px}
+.mv tr.on td{background:var(--bank-tint)}.mv input{width:20px;height:20px}.mv .detail .pair{margin:0;border-top:0}.mv .detail>td{padding:0}.mv .desc{overflow-wrap:anywhere}
+.dock .wy{max-width:30ch}.dock b{font-size:17px;font-weight:600}
+.ex{display:flex;gap:10px;margin-top:12px;padding:0;border:0}fieldset.ex{flex-direction:column}.ex label{display:flex;gap:10px}
+.signature{text-align:center;color:var(--mute);font-size:12.5px;padding:0 16px 24px}
+body:has(.dock) .toast{bottom:110px}
+@media (max-width:700px){
+  .curs{grid-template-columns:1fr 1fr}.curs button{padding:12px 14px;border-block-start:1px solid var(--line)}.curs b{font-size:17px}
+  .two{grid-template-columns:1fr}.half,.half+.half{padding-inline:0}.half+.half{border-inline-start:0;border-top:1px solid var(--line)}.pair{padding:12px 14px}
+  .tabs{flex-wrap:nowrap!important;overflow-x:auto}.tabs button{white-space:nowrap}
+  .mv thead{display:none}.mv tr{display:grid;grid-template-columns:32px 1fr auto;gap:0 8px;padding:10px 12px;border-bottom:1px solid var(--line)}.mv tr.on{background:var(--bank-tint)}.mv td{border:0!important;padding:1px 0;min-width:0}
+  .mv tr>td:nth-child(1){grid-row:1/5}.mv tr>td:nth-child(2){grid-column:2;grid-row:1}.mv tr>td:nth-child(3){grid-column:2;grid-row:2}.mv tr>td:nth-child(4){grid-column:2/4;grid-row:3;min-width:0}.mv tr>td:nth-child(5){grid-column:3;grid-row:1}.mv tr>td:nth-child(6){grid-column:2/4;grid-row:4}
+  .mv tr.detail{display:block;padding:0}.mv tr.detail>td{display:block}.dock{gap:10px 18px;padding:10px 16px}.dock .push{margin:0;width:100%}.dock .wy{display:none}
+  .confirm,.ask{padding:16px}.gaps th,.gaps td{padding:7px 8px;font-size:12.5px}
+}

@@ -1,0 +1,213 @@
+/* شاشة مطابقة الجواري: رفع الكشفين، تأكيد الطرفين والتاريخ، النتيجة، المراجعة، التصدير.
+   كل الحساب في الخلفية (inter-work.js) وفي inter-review.js. هنا العرض والأزرار فقط */
+(function () {
+'use strict';
+const X = window.CTX, R = window.InterRead, I = window.Inter, V = window.InterReview, app = document.getElementById('app'), acts = document.getElementById('acts'), sync = document.getElementById('sync'), $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const N = [X.a.name, X.b.name], num = n => '<span class="num' + (n < 0 ? ' neg' : '') + '">' + R.money(n) + '</span>', day = n => '<span class="num">' + R.fmtDay(n) + '</span>';
+const PAGE = 60, F = [{}, {}]; let step = 'files', err = '', sides = null, order = null, picked = [null, null], to = '', busy = '', st = null, sum = null, cut = 0;
+let cur = '', tab = 'look', q = '', lim = PAGE, sel = new Set(), opened = new Set(), told = new Map(), alts = new Map(), who = '';
+
+/* ---------- الخلفية ---------- */
+let worker = null, seq = 0; const wait = new Map();
+function start() {
+  worker = new Worker('app/inter-work.js');
+  worker.onmessage = e => { const w = wait.get(e.data.n); if (!w) return; wait.delete(e.data.n); if (e.data.err !== undefined) w.no(new Error(e.data.err)); else w.ok(e.data.out); };
+  worker.onerror = () => { wait.forEach(w => w.no(new Error('توقفت المعالجة. حدّث الصفحة وأعد رفع الملفين'))); wait.clear(); };
+}
+const job = (name, x, move) => new Promise((ok, no) => { if (!worker) start(); const n = ++seq; wait.set(n, { ok, no }); worker.postMessage({ n, job: name, x }, move || []); });
+
+/* ---------- نوافذ ---------- */
+function toast(t) { const o = $('.toast'); if (o) o.remove(); const e = document.createElement('div'); e.className = 'toast'; e.setAttribute('role', 'status'); e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 4500); }
+function ask(title, body, yes, inner) {
+  return new Promise(ok => {
+    const d = document.createElement('dialog'), end = v => { if (d.open) d.close(); d.remove(); ok(v); }; // لا ننتظر حدث الإغلاق: المتصفح قد يؤخره إذا كانت النافذة في الخلفية
+    d.innerHTML = '<form method="dialog"><h3>' + esc(title) + '</h3><p>' + esc(body) + '</p>' + (inner || '') + '<div class="row"><button class="btn main" value="1">' + esc(yes) + '</button><button class="btn" value="" formnovalidate>رجوع</button></div></form>';
+    d.querySelector('form').onsubmit = e => { e.preventDefault(); end(e.submitter && e.submitter.value ? new FormData(e.target) : null); };
+    d.onclose = () => end(null); document.body.appendChild(d); d.showModal();
+  });
+}
+function download(data, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: name.endsWith('.zip') ? 'application/zip' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+
+/* ---------- 1. الملفان ---------- */
+/* نحفظ اختيار الأعمدة لكل شكل ملف: عناوين الأعمدة فقط، ولا شيء من الحركات */
+const KEEP = 'qistas-inter-cols', saved = () => { try { return JSON.parse(localStorage.getItem(KEEP)) || {}; } catch (e) { return {}; } };
+async function read(i, opt, buf) {
+  const f = F[i]; f.busy = true; f.err = ''; sides = null; err = ''; render();
+  try {
+    f.opt = Object.assign({}, buf ? {} : f.opt, opt); f.info = await job('read', { slot: i, buf, opt: f.opt }, buf ? [buf] : []);
+    if (f.info.need === 'map' && !f.opt.map) { const m = saved()[f.info.sign]; if (m) { f.opt = Object.assign({}, f.opt, { map: m, sheet: f.info.sheet, row: f.info.row }); f.info = await job('read', { slot: i, opt: f.opt }); } }
+  } catch (e) { f.info = null; f.err = e.message; }
+  f.busy = false; if (F.every(x => x.info && x.info.ok)) await know(); render();
+}
+async function take(i, files) {
+  const L = Array.from(files).slice(0, 2); if (!L.length) return;
+  for (const [n, file] of L.entries()) { const k = L.length === 2 ? n : i; F[k] = { name: file.name }; await read(k, {}, await file.arrayBuffer()); }
+}
+async function know() {
+  const s = await job('sides', { companies: X.all }).catch(e => ({ ok: false, why: e.message })); picked = [null, null]; order = null; sides = s; to = R.iso(Math.max(F[0].info.to, F[1].info.to));
+  if (!s.ok) { if (s.why) { err = s.why; sides = null; } return; }
+  order = [s.owners.indexOf(X.a.code), s.owners.indexOf(X.b.code)];
+  if (order.includes(-1)) { const nm = c => (X.all.find(x => x.code === c) || { name: c }).name; err = 'هذان كشفا ' + nm(s.owners[0]) + ' و' + nm(s.owners[1]) + '، وهذه صفحة مطابقة ' + N[0] + ' مع ' + N[1] + '. ارفع الكشفين الصحيحين.'; sides = null; }
+}
+const PICK = [['date', 'التاريخ', 1], ['doc', 'رقم القيد', 1], ['memo', 'البيان', 1], ['dr', 'المدين'], ['cr', 'الدائن'], ['amt', 'أو المبلغ في عمود واحد'], ['cur', 'العملة'], ['acct', 'الحساب']];
+function fileNeeds(f, i) {
+  const x = f.info; if (!x || x.ok) return ''; const pick = (label, k, opts) => '<label>' + label + '<select data-pick="' + k + '" data-i="' + i + '"><option value="">اختر</option>' + opts + '</select></label>', op = (v, t, on) => '<option value="' + esc(v) + '"' + (on ? ' selected' : '') + '>' + esc(t) + '</option>';
+  if (x.need === 'sheet') return '<div class="ask"><h3>في الملف «' + esc(f.name) + '» أكثر من كشف. أي ورقة نقرأ؟</h3><div class="go">' + pick('الورقة', 'sheet', x.sheets.map(s => op(s, s)).join('')) + '</div></div>';
+  if (x.need === 'cur') return '<div class="ask"><h3>الملف «' + esc(f.name) + '» ليس فيه عمود عملة. ما عملة هذا الكشف؟</h3><div class="go">' + pick('العملة', 'cur', R.CURRENCIES.map(c => op(c.name, c.name)).join('')) + '</div></div>';
+  if (x.need === 'map') return '<form class="ask" data-map="' + i + '"><h3>لم أعرف أعمدة الملف «' + esc(f.name) + '»</h3><p>حدد عمود كل خانة. سنتذكر اختيارك للملفات التي لها نفس العناوين.</p><div class="inner"><table><thead><tr>' + x.heads.map(h => '<th>' + esc(h || '-') + '</th>').join('') + '</tr></thead><tbody>' + x.sample.slice(0, 3).map(r => '<tr>' + r.map(c => '<td>' + esc(String(c).slice(0, 40)) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div><div class="go">' + PICK.map(p => '<label>' + p[1] + '<select name="' + p[0] + '"' + (p[2] ? ' required' : '') + '><option value="">' + (p[2] ? 'اختر' : 'لا يوجد') + '</option>' + x.heads.map((h, j) => op(j, h || 'عمود ' + (j + 1), x.guess[p[0]] === j)).join('') + '</select></label>').join('') + '<button class="btn main">قراءة الملف</button></div></form>';
+  return '<div class="err" role="alert"><b>لم نقرأ «' + esc(f.name) + '» كاملاً، فلا يمكن المتابعة</b>' + x.problems.slice(0, 12).map(p => '\n' + (p.line ? 'السطر ' + p.line + ': ' : '') + esc(p.why)).join('') + (x.problems.length > 12 ? '\nو' + (x.problems.length - 12) + ' غيرها' : '') + '</div>';
+}
+function face(i) {
+  const f = F[i], x = f.info, k = order && !order.includes(-1) ? order.indexOf(i) : i; // بعد القراءة نكتب صاحب الملف الفعلي، ولو رُفع الملفان معكوسين
+  return '<button class="face ' + (i ? 'bank' : 'book') + '" data-a="file" data-i="' + i + '"><b>' + (i ? 'الكشف الثاني' : 'الكشف الأول') + '</b><span>' + 'حساب جاري ' + esc(N[1 - k]) + ' من دفاتر ' + esc(N[k]) + '</span>' + (f.busy ? '<span class="got">جارٍ قراءة ' + esc(f.name) + '</span>' : f.err ? '<span class="got">' + esc(f.err) + '</span>' : x && x.ok ? '<span class="got">' + esc(f.name) + '<br>' + V.moves(x.count) + '، من ' + day(x.from) + ' إلى ' + day(x.to) + '</span>' : f.name ? '<span class="got">' + esc(f.name) + '</span>' : '') + '</button>';
+}
+function confirmBox() {
+  if (!F.every(f => f.info && f.info.ok) || !sides) return ''; const O = order || [0, 1], g = R.gaps(F[O[0]].info, F[O[1]].info);
+  const who = sides.ok ? '<p class="say">' + esc(sides.text) + '</p>' : order ? '<p class="say">الملف الأول دفاتر ' + esc(N[order.indexOf(0)]) + '، والملف الثاني دفاتر ' + esc(N[order.indexOf(1)]) + '.</p>' : sides.need === 'sides' ? '<p class="say">لم أعرف من اسم الحساب لأي شركة كل ملف. من أي دفاتر الملف الأول «' + esc(F[0].name) + '»؟</p>' : '';
+  const pick = sides.ok ? '' : sides.need === 'sides' ? '<div class="chips">' + [X.a, X.b].map((c, k) => '<button data-a="own" data-k="' + k + '" aria-pressed="' + (!!order && order[k] === 0) + '">دفاتر ' + esc(c.name) + '</button>').join('') + '</div>' : '';
+  const acc = F.map((f, i) => { const L = Object.keys(f.info.accounts); return L.length < 2 ? '' : '<fieldset class="accs"><legend>الملف ' + (i ? 'الثاني' : 'الأول') + ' فيه أكثر من حساب. اختر ما يدخل في المطابقة:</legend>' + L.map((a, k) => '<label><input type="checkbox" data-acc="' + i + '" value="' + esc(a) + '"' + (!picked[i] || picked[i].includes(a) ? ' checked' : '') + '><span>' + esc(a || 'بدون اسم') + '<small>' + V.moves(f.info.accounts[a].count) + '، ' + Object.keys(f.info.accounts[a].cur).map(c => esc(c) + ' ' + num(f.info.accounts[a].cur[c].net)).join('، ') + '</small></span></label>').join('') + '</fieldset>'; }).join('');
+  const notes = F.map((f, i) => f.info.notes.map(t => '<li>الملف ' + (i ? 'الثاني' : 'الأول') + ': ' + esc(t) + '</li>').join('')).join('');
+  return '<section class="confirm"><h3>تأكد قبل المطابقة</h3>' + who + pick + acc + (order ? '<div class="wrap"><table class="gaps"><thead><tr><th>العملة</th><th class="num">' + esc(N[0]) + '</th><th class="num">' + esc(N[1]) + '</th><th class="num">الفارق</th></tr></thead><tbody>' + Object.keys(g).map(c => '<tr><td><b>' + esc(c) + '</b></td><td class="num">' + num(g[c].a) + '<small>' + V.moves(g[c].na) + '</small></td><td class="num">' + num(g[c].b) + '<small>' + V.moves(g[c].nb) + '</small></td><td class="num"><b>' + num(g[c].gap) + '</b></td></tr>').join('') + '</tbody></table></div>' : '') + (notes ? '<ul class="hints">' + notes + '</ul>' : '') +
+    '<div class="go"><label>المطابقة حتى تاريخ<input type="date" id="to" value="' + to + '" min="' + R.iso(Math.min(F[0].info.from, F[1].info.from)) + '"></label><button class="btn main" data-a="run"' + (order ? '' : ' disabled') + '>صحيح، ابدأ المطابقة</button><span class="hint">آخر حركة في الملف الأول ' + day(F[0].info.to) + '، وفي الثاني ' + day(F[1].info.to) + '. ' + (F[0].info.to !== F[1].info.to ? 'إذا كان أحد الكشفين مأخوذاً حتى تاريخ أقدم فاختر الأقدم، حتى لا تظهر حركات كأنها لم تقيد.' : '') + '</span></div></section>';
+}
+const fileScreen = () => '<div class="start"><h2>مطابقة ' + esc(N[0]) + ' مع ' + esc(N[1]) + '</h2><p class="lead">ارفع كشف الحساب الجاري من دفاتر كل شركة كما صدّرته من نتسويت. الملفان يُقرآن داخل جهازك ولا يُرسلان إلى أي مكان.</p><div class="faces">' + face(0) + face(1) + '</div>' + (err ? '<div class="err" role="alert">' + esc(err) + '</div>' : '') + F.map(fileNeeds).join('') + confirmBox() + '</div>';
+
+async function run() {
+  const t = $('#to').value, d = t && R.day(...t.split('-').map(Number)); if (!d) { toast('اختر تاريخ المطابقة'); return; } to = t; busy = 'جارٍ مطابقة الكشفين'; err = ''; render();
+  try { const p = await job('match', { order, accounts: picked, to: d }); cut = p.cut; st = V.open(p, []); refresh(); cur = Object.keys(sum).sort((a, b) => sum[b].ask - sum[a].ask || Math.abs(sum[b].gap) - Math.abs(sum[a].gap))[0]; tab = V.needs(st, cur).look.length ? 'look' : 'gap'; step = 'result'; sel.clear(); opened.clear(); told.clear(); alts.clear(); q = ''; }
+  catch (e) { err = e.message; }
+  busy = ''; render(); scrollTo(0, 0);
+}
+
+/* ---------- 2. النتيجة ---------- */
+/* العدد في البطاقة هو عدد القرارات والروابط، كما في القوائم تحتها، لا عدد الأسطر */
+const refresh = () => { sum = I.summary(st); Object.keys(sum).forEach(c => { sum[c].ask = V.needs(st, c).look.length; sum[c].gaps = st.links.filter(g => g.rows[0].cur === c && (g.type === 'diff' || g.type === 'pool')).length; }); };
+const CONF = { sure: 'مؤكد', likely: 'مرجّح', maybe: 'محتمل', user: 'يدوي' };
+function stateOf(x) {
+  if (!x.rows) return ['red', 'لم تقيد في ' + N[1 - x.side]]; if (x.type === 'ok') return ['ok', x.conf === 'maybe' && !x.done ? 'ينتظر موافقتك' : x.kind === 'pool' && !x.detail ? 'مطابق بالإجمالي' : x.kind === 'pool' ? 'مطابق بالتفصيل' : 'مطابق'];
+  return x.type === 'diff' ? ['diff', x.kind === 'settle' ? 'قيد تسوية' : 'فرق مبلغ'] : x.type === 'pool' ? ['pool', 'مصاريف مجمعة فيها فرق'] : ['rev', x.kind === 'explicit' ? 'عكس صريح' : x.kind === 'amount' ? 'تقابل بالمبلغ' : 'قيود متقابلة'];
+}
+const tag = x => { const s = stateOf(x); return '<span class="st ' + s[0] + '">' + esc(s[1]) + '</span>'; }, at = r => st.all.indexOf(r);
+const inCur = L => L.filter(x => (x.rows ? x.rows[0] : x).cur === cur), size = g => Math.max(...[0].concat(g.rows.map(r => Math.abs(r.net))));
+function cards() {
+  return '<div class="curs" role="group" aria-label="العملات">' + Object.keys(sum).map(c => { const s = sum[c]; return '<button data-a="cur" data-c="' + esc(c) + '" aria-pressed="' + (c === cur) + '"><span class="nm">' + esc(c) + '</span><b>' + num(s.gap) + '</b><span class="stt ' + (s.state === 'غير مطابق' ? 'no' : 'ok') + '">' + esc(s.state) + '</span><small>لم تقيد: ' + s.red + '<br>الفروق: ' + s.gaps + '<br>تحتاج نظرك: ' + s.ask + '</small></button>'; }).join('') + '</div>';
+}
+function tabs() {
+  const n = V.needs(st, cur), L = inCur(st.links), c = { look: n.look.length, gap: null, red: inCur(st.open).length, diff: L.filter(g => g.type === 'diff' || g.type === 'pool').length, rev: L.filter(g => g.type === 'rev').length, all: inCur(st.all).length };
+  return '<nav class="tabs" role="tablist">' + [['look', 'يحتاج نظرك'], ['gap', 'من أين الفارق'], ['red', 'لم تقيد'], ['diff', 'الفروق'], ['rev', 'متقابلة'], ['all', 'كل الحركات']].map(t => '<button role="tab" data-a="tab" data-t="' + t[0] + '" aria-selected="' + (tab === t[0] && !q) + '">' + t[1] + (c[t[0]] === null ? '' : '<em>' + c[t[0]] + '</em>') + '</button>').join('') + '</nav>';
+}
+/* بطاقة ربط أو حركة مفتوحة: الطرفان، السبب، والأزرار */
+function sideRows(g, s) {
+  const L = V.side(g.rows, s), pool = g.kind === 'pool', line = r => '<li><div><b>' + esc(r.doc || 'بدون رقم') + '</b> ' + day(r.date) + '<p>' + esc(r.memo) + '</p>' + (pool && g.rows.length > 2 ? '<button class="link" data-a="out" data-r="' + at(r) + '">أخرجها من المجموعة</button>' : '') + '</div>' + num(r.net) + '</li>';
+  return '<div class="half"><h4><span>' + esc(N[s]) + '</span>' + (L.length > 1 ? num(V.total(L)) : '') + '</h4>' + (L.length ? '<ul>' + L.slice(0, 3).map(line).join('') + '</ul>' + (L.length > 3 ? '<details><summary>عرض باقي الحركات (' + (L.length - 3) + ')</summary><ul>' + L.slice(3).map(line).join('') + '</ul></details>' : '') : '<p class="nil">' + (g.type === 'rev' ? 'غير موجودة هنا' : 'لا يوجد') + '</p>') + '</div>';
+}
+const anchor = g => { const a = V.side(g.rows, 0), b = V.side(g.rows, 1); return !a.length ? b : !b.length ? a : b.length < a.length ? b : a; };
+function card(x) {
+  const g = x.rows ? x : null, r = g ? anchor(g)[0] : x, k = g ? 'data-g="' + g.id + '"' : 'data-r="' + at(x) + '"', key = V.id(r), want = g ? !g.done && g.conf !== 'user' && (g.conf !== 'sure' || g.type === 'diff') : !x.done && x.checked && x.checked.doubt;
+  const alt = alts.get(key), btn = (a, t, main) => '<button class="btn small' + (main ? ' main' : '') + '" data-a="' + a + '" ' + k + '>' + t + '</button>';
+  return '<article class="pair"><header>' + tag(x) + (g ? '<span class="cf">' + CONF[g.conf] + '</span>' + (V.total(g.rows) ? '<span class="cf">الفرق ' + num(V.total(g.rows)) + '</span>' : '') : '') + ((g ? g.done && g.conf !== 'user' : x.done) ? '<span class="ok">وافقت عليه</span>' : '') + '</header>' +
+    (g ? '<div class="two">' + sideRows(g, 0) + sideRows(g, 1) + '</div>' : '<div class="two">' + [0, 1].map(s => (s === x.side ? sideRows({ rows: [x] }, s) : '<div class="half"><h4><span>' + esc(N[s]) + '</span></h4><p class="nil">لم تقيد هنا</p></div>')).join('') + '</div>') +
+    (g ? '<p class="rs">' + esc(g.why) + (g.note ? '. <b>' + esc(g.note) + '</b>' : '') + '</p>' : x.checked && x.checked.text.length ? '<p class="rs">' + esc(x.checked.text.join('. ')) + '</p>' : '') + (x.say ? '<p class="mine">ملاحظتك: ' + esc(x.say) + '</p>' : '') +
+    (want ? '<p class="qn">' + esc(V.question(g ? { g } : { r: x }, N)) + '</p>' : '') + '<div class="bts">' + (want ? btn('yes', 'نعم، موافق', 1) : '') + (g ? btn('cut', 'فك الربط') : '') + btn('other', g ? 'اربط بغيرها' : 'ابحث عن مقابلها') + btn('alt', 'أقرب البدائل') + btn('note', 'ملاحظة') + btn('tell', 'اشرح لي') + '</div>' +
+    (told.has(key) ? '<div class="tell">' + V.explain(x, N).map(t => '<p>' + esc(t) + '</p>').join('') + '</div>' : '') +
+    (alt ? '<div class="alt">' + (alt.length ? '<h4>أقرب البدائل للحركة ' + esc(r.doc) + '</h4><ul>' + alt.map(o => { const y = st.byId.get(o.row); return '<li><div><b>' + esc(y.doc) + '</b> ' + day(y.date) + ' ' + tag(y.link || y) + '<p>' + esc(y.memo) + '</p><p class="raw">' + (o.same ? '' : 'المبلغ مختلف. ') + esc(o.why) + '</p></div><div class="en">' + num(y.net) + '<button class="btn small" data-a="use" data-r="' + at(r) + '" data-o="' + at(y) + '">اربط بهذه</button></div></li>'; }).join('') + '</ul>' : '<p>لا توجد حركة قريبة منها عند الشركة الأخرى.</p>') + '</div>' : '') + '</article>';
+}
+const more = n => (n > lim ? '<p class="more-btn"><button class="btn" data-a="more">عرض المزيد، بقي ' + (n - lim) + '</button></p>' : '');
+const list = (L, none) => (L.length ? L.slice(0, lim).map(card).join('') + more(L.length) : '<p class="empty">' + none + '</p>');
+function table(L, none) {
+  if (!L.length) return '<p class="empty">' + none + '</p>';
+  return '<div class="wrap"><table class="mv"><thead><tr><th><span class="sr">اختيار</span></th><th>التاريخ</th><th>القيد</th><th>البيان</th><th class="num">الصافي</th><th>الحالة</th></tr></thead><tbody>' + L.slice(0, lim).map(r => { const i = at(r), k = V.id(r), on = opened.has(k); return '<tr class="click' + (sel.has(k) ? ' on' : '') + '" data-a="row" data-r="' + i + '"><td><input type="checkbox" data-sel="' + i + '"' + (sel.has(k) ? ' checked' : '') + ' aria-label="اختيار ' + esc(r.doc) + '"></td><td>' + day(r.date) + '</td><td><button class="link" aria-expanded="' + on + '">' + esc(r.doc || 'بدون رقم') + '</button><span class="sub">' + esc(N[r.side]) + '</span></td><td class="desc">' + esc(r.memo) + '</td><td class="num">' + num(r.net) + '</td><td>' + tag(r.link || r) + '</td></tr>' + (on ? '<tr class="detail"><td colspan="6">' + card(r.link || r) + '</td></tr>' : ''); }).join('') + '</tbody></table></div>' + more(L.length);
+}
+function gapView() {
+  const l = V.lines(st, cur, N), go = { red0: 'red', red1: 'red', diff: 'diff', pool: 'diff', rev: 'rev', ok: '' };
+  return '<div class="why"><header><h3>الفارق في حساب ' + esc(cur) + '</h3>' + num(l.gap) + '</header>' + l.rows.filter(x => x.items.length).map(x => '<div class="rest"><div>' + esc(x.text) + ' <small>(' + x.items.length + ')</small>' + (go[x.k] ? ' <button class="link" data-a="tab" data-t="' + go[x.k] + '"' + (x.k.startsWith('red') ? ' data-w="' + x.k.slice(3) + '"' : '') + '>عرضها</button>' : '') + '</div>' + num(x.sum) + '</div>').join('') + '<div class="rest total"><div>المجموع' + (l.sum === l.gap ? '، ويساوي الفارق تماماً' : '، ولا يساوي الفارق') + '</div>' + num(l.sum) + '</div></div><p class="foot">الفارق هو رصيد ' + esc(N[0]) + ' ' + num(sum[cur].a) + ' زائد رصيد ' + esc(N[1]) + ' ' + num(sum[cur].b) + '، والمفروض أن يكون صفراً.</p>';
+}
+const big = (x, y) => Math.abs(y.net) - Math.abs(x.net) || at(x) - at(y), sideChips = () => '<div class="chips">' + [['', 'الشركتان'], ['0', 'قيود ' + N[0]], ['1', 'قيود ' + N[1]]].map(c => '<button data-a="who" data-w="' + c[0] + '" aria-pressed="' + (who === c[0]) + '">' + esc(c[1]) + '</button>').join('') + '</div>', mine = r => who === '' || r.side === +who;
+function body() {
+  if (q) return sideChips() + table(inCur(st.all).filter(mine).filter(V.finder(q)).sort(big), 'لا توجد حركة بهذا المبلغ أو الرقم أو الكلمة في ' + esc(cur) + '.');
+  if (tab === 'gap') return gapView(); if (tab === 'red') return sideChips() + '<p class="foot">' + (who === '0' ? 'مقيدة في ' + esc(N[0]) + ' ولم تقيد في ' + esc(N[1]) : who === '1' ? 'مقيدة في ' + esc(N[1]) + ' ولم تقيد في ' + esc(N[0]) : 'حركات موجودة عند شركة واحدة فقط') + '. اضغط الحركة لترى ماذا فحصنا.</p>' + table(inCur(st.open).filter(mine).sort(big), 'لا توجد حركات ناقصة.');
+  if (tab === 'all') return sideChips() + table(inCur(st.all).filter(mine).sort((x, y) => x.date - y.date || at(x) - at(y)), 'لا توجد حركات.');
+  if (tab === 'diff') return list(inCur(st.links).filter(g => g.type === 'diff' || g.type === 'pool').sort((x, y) => Math.abs(V.total(y.rows)) - Math.abs(V.total(x.rows)) || x.id - y.id), 'لا توجد فروق مبالغ.');
+  if (tab === 'rev') { const L = inCur(st.links).filter(g => g.type === 'rev'), e = L.filter(g => g.kind === 'explicit').length; return '<p class="foot">قيود داخل شركة واحدة تلغي بعضها. لا تغيّر الفارق، لكنها غير موجودة عند الشركة الأخرى. عكس صريح: ' + e + '، وتقابل بالمبلغ أو يدوي: ' + (L.length - e) + '.</p>' + list(L.sort((x, y) => (x.kind === 'explicit') - (y.kind === 'explicit') || size(y) - size(x) || x.id - y.id), 'لا توجد قيود متقابلة.'); }
+  const n = V.needs(st, cur); return list(n.look.map(x => x.g || x.r), 'لا يوجد شيء ينتظر قرارك في ' + esc(cur) + '.') + (n.info.length ? '<details class="info"' + (opened.has('info') ? ' open' : '') + '><summary>روابط مرجّحة، للاطلاع (' + n.info.length + ')</summary><p class="foot">دليلها جيد لكنه ليس قاطعاً. راجعها إن أردت، ثم وافق عليها معاً.</p><p><button class="btn small" data-a="allyes">موافق عليها كلها</button></p>' + n.info.slice(0, lim).map(x => card(x.g)).join('') + more(n.info.length) + '</details>' : '');
+}
+function dock() {
+  const L = Array.from(sel).map(k => st.byId.get(k)).filter(Boolean); if (!L.length) return ''; const j = V.judge(L);
+  return '<div class="dock"><div><small>' + esc(N[0]) + ' (' + j.na + ')</small><b class="num">' + R.money(j.a) + '</b></div><div><small>' + esc(N[1]) + ' (' + j.nb + ')</small><b class="num">' + R.money(j.b) + '</b></div><div><small>المجموع</small><b class="num">' + R.money(j.sum) + '</b></div><div class="wy">' + esc(j.why) + '</div><div class="push"><button class="btn" data-a="tie"' + (j.type ? '' : ' disabled') + '>' + (j.type === 'diff' ? 'ربط مع فرق مبلغ' : 'ربط') + '</button><button class="btn ghost" data-a="clear">إلغاء الاختيار</button></div></div>';
+}
+function resultScreen() {
+  return '<p class="unsaved">هذه الصفحة لا تحفظ عملك بعد. صدّر ملف الإكسل قبل إغلاقها.' + (cut ? ' خارج المطابقة: ' + V.moves(cut) + ' بعد تاريخ ' + day(R.day(...to.split('-').map(Number))) + '.' : '') + (st.halted ? ' بعض المجموعات كبيرة جداً ولم تُفحص كل احتمالاتها.' : '') + '</p>' + cards() + '<div class="tools find"><input type="search" id="q" placeholder="ابحث بمبلغ أو رقم قيد أو أي كلمة، في الشركتين معاً" value="' + esc(q) + '" aria-label="بحث"><button class="btn" data-a="undo"' + (st.ops.length ? '' : ' disabled') + '>تراجع عن آخر خطوة</button></div><div id="tabs">' + tabs() + '</div><div class="pane" id="pane">' + body() + '</div><div id="dock">' + dock() + '</div>';
+}
+function render() {
+  document.body.classList.toggle('busy', !!busy);
+  acts.innerHTML = step === 'result' ? '<button class="btn" data-a="again">ملفات أخرى</button><button class="btn main" data-a="excel">تصدير إكسل</button>' : ''; sync.textContent = step === 'result' && st.ops.length ? 'قراراتك: ' + new Set(st.ops.map(o => o.step)).size : '';
+  app.innerHTML = busy && step === 'files' ? '<div class="empty"><p>' + esc(busy) + '</p><progress></progress><p>قد يأخذ نصف دقيقة في الكشوف الكبيرة.</p></div>' : step === 'files' ? fileScreen() : resultScreen();
+}
+/* يحدّث القائمة وحدها حتى لا يضيع مؤشر البحث */
+function part() { $('#tabs').innerHTML = tabs(); $('#pane').innerHTML = body(); $('#dock').innerHTML = dock(); }
+
+/* ---------- القرارات ---------- */
+function act(ops, done) { const why = V.act(st, ops); if (why) { toast(why); return false; } refresh(); sel = new Set(Array.from(sel).filter(k => st.byId.has(k))); render(); toast(done); return true; }
+async function tie(rows) {
+  const j = V.judge(rows); if (!j.type) { toast(j.why); return; } const b = V.breaks(rows), same = b.length === 1 && b[0].rows.length === rows.length && rows.every(r => r.link === b[0]); if (same) { toast('هذه الحركات مربوطة معاً أصلاً'); return; }
+  const warn = b.length ? 'سينفك الربط الحالي: ' + b.slice(0, 3).map(g => V.docs(g.rows)).join('، ') + (b.length > 3 ? ' وغيرها' : '') + '. ' : '';
+  if (j.type === 'diff') { if (!(await ask('هل هو فرق مبلغ؟', 'المجموع ليس صفراً، والفرق ' + R.money(j.sum) + ' ' + rows[0].cur + '. ' + warn + 'وافق فقط إذا كنت متأكداً أنها عملية واحدة كُتب مبلغها مختلفاً.', 'نعم، فرق مبلغ'))) return; }
+  else if (b.length && !(await ask('ربط الحركات', warn, 'نعم، اربطها'))) return;
+  if (act({ t: 'tie', diff: j.type === 'diff', rows: rows.map(V.id) }, 'رُبطت الحركات')) { sel.clear(); $('#dock').innerHTML = ''; part(); }
+}
+async function excel() {
+  const v = await ask('تصدير إكسل', '', 'تصدير', '<fieldset class="ex"><label><input type="radio" name="w" value="one" checked>' + esc(cur) + ' فقط</label><label><input type="radio" name="w" value="all">كل العملات في ملف مضغوط واحد</label></fieldset><label class="ex"><input type="checkbox" name="f" checked>بالمعادلات، حتى تتغير المجاميع إذا عدّلت رقماً</label>'); if (!v) return;
+  const left = v.get('w') === 'one' ? sum[cur].ask : Object.values(sum).reduce((s, x) => s + x.ask, 0); busy = 'x'; document.body.classList.add('busy'); toast('جارٍ تجهيز ملف الإكسل وفحصه');
+  try { const f = await job('excel', { ops: st.ops, cur: v.get('w') === 'one' ? cur : null, opt: { co: [X.a, X.b].map(c => ({ name: c.name, short: c.name })), C: R.day(...to.split('-').map(Number)), user: X.user, formulas: !!v.get('f') } }); download(f.data, f.name); toast('صُدّر ' + f.name + (left ? '. فيه ' + left + ' لم تراجعها بعد' : '')); }
+  catch (e) { await ask('لم يُصدّر الملف', e.message, 'حسناً'); }
+  busy = ''; document.body.classList.remove('busy');
+}
+
+/* ---------- الأحداث ---------- */
+const target = t => (t.dataset.g ? st.links.find(g => g.id === +t.dataset.g) : st.all[+t.dataset.r]);
+document.addEventListener('click', async e => {
+  if (e.target.matches('[data-sel]')) return; const t = e.target.closest('[data-a]'); if (!t || busy) return; const a = t.dataset.a;
+  if (a === 'file') { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = '.xls,.xlsx,.xlsm,.csv,.html,.htm'; i.onchange = () => take(+t.dataset.i, i.files); i.click(); return; }
+  if (a === 'own') { const k = +t.dataset.k; order = k ? [1, 0] : [0, 1]; keepTo(); render(); return; }
+  if (a === 'run') { run(); return; }
+  if (!st) return; const x = t.dataset.g || t.dataset.r ? target(t) : null, key = x && V.id(x.rows ? anchor(x)[0] : x);
+  switch (a) {
+    case 'cur': cur = t.dataset.c; lim = PAGE; sel.clear(); render(); break;
+    case 'tab': tab = t.dataset.t; q = ''; who = t.dataset.w || ''; lim = PAGE; render(); break;
+    case 'who': who = t.dataset.w; lim = PAGE; part(); break;
+    case 'more': lim += PAGE * 2; part(); break;
+    case 'row': { const k = V.id(x); if (opened.has(k)) opened.delete(k); else opened.add(k); part(); break; }
+    case 'yes': act({ t: 'yes', rows: V.ids(x) }, 'سُجلت موافقتك'); break;
+    case 'allyes': { const L = V.needs(st, cur).info; if (await ask('الموافقة على ' + L.length + ' ربطاً', 'ستُعتمد كل الروابط المرجّحة في ' + cur + '. يمكنك التراجع عنها بخطوة واحدة.', 'موافق عليها')) act(L.map(i => ({ t: 'yes', rows: V.ids(i.g) })), 'سُجلت موافقتك'); break; }
+    case 'cut': if (x.rows.length <= 2 || (await ask('فك الربط', 'سينفك ربط ' + V.moves(x.rows.length) + '، وتصبح كلها بلا مقابل حتى تربطها.', 'فك الربط'))) act({ t: 'cut', rows: V.ids(x) }, 'انفك الربط'); break;
+    case 'out': act({ t: 'cut', rows: [V.id(x)] }, 'خرجت الحركة من المجموعة'); break;
+    case 'other': { const L = x.rows ? anchor(x) : [x]; sel = new Set((L.length > 20 ? [] : L).map(V.id)); who = String(1 - L[0].side); tab = 'all'; q = String(Math.abs(V.total(L)) / 1000); lim = PAGE; render(); scrollTo(0, 0); toast('اختر مقابلها من ' + N[1 - L[0].side] + '. غيّر البحث إذا لم تجدها'); break; }
+    case 'alt': if (alts.has(key)) alts.delete(key); else { try { alts.set(key, await job('options', { row: key })); } catch (er) { toast(er.message); } } part(); break;
+    case 'use': tie([x, st.all[+t.dataset.o]]); break;
+    case 'tell': if (told.has(key)) told.delete(key); else told.set(key, 1); part(); break;
+    case 'note': { const v = await ask('ملاحظة', 'ستظهر في الشاشة وفي ملف الإكسل. اتركها فارغة لحذفها.', 'حفظ الملاحظة', '<textarea name="n" rows="3" maxlength="300">' + esc(x.say || '') + '</textarea>'); if (v && v.get('n').trim() !== (x.say || '')) act({ t: 'note', rows: V.ids(x), text: v.get('n').trim() }, 'كُتبت الملاحظة'); break; }
+    case 'tie': tie(Array.from(sel).map(k => st.byId.get(k))); break;
+    case 'clear': sel.clear(); part(); break;
+    case 'undo': V.undo(st); refresh(); render(); toast('رجعنا خطوة واحدة'); break;
+    case 'excel': excel(); break;
+    case 'again': if (!st.ops.length || (await ask('ملفات أخرى', 'ستضيع قراراتك في هذه المطابقة لأنها غير محفوظة.', 'نعم، ابدأ من جديد'))) { step = 'files'; st = null; F[0] = {}; F[1] = {}; sides = order = null; err = ''; render(); } break;
+  }
+});
+const keepTo = () => { if ($('#to')) to = $('#to').value || to; };
+document.addEventListener('change', e => {
+  const t = e.target; if (t.dataset.sel !== undefined) { const k = V.id(st.all[+t.dataset.sel]); if (t.checked) sel.add(k); else sel.delete(k); t.closest('tr').classList.toggle('on', t.checked); $('#dock').innerHTML = dock(); return; }
+  if (t.dataset.pick && t.value) { read(+t.dataset.i, { [t.dataset.pick]: t.value }); return; }
+  if (t.dataset.acc !== undefined) { const i = +t.dataset.acc, L = Array.from(document.querySelectorAll('[data-acc="' + i + '"]')).filter(b => b.checked).map(b => b.value); if (!L.length) { t.checked = true; toast('اختر حساباً واحداً على الأقل'); return; } picked[i] = L; }
+});
+document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('info')) { if (e.target.open) opened.add('info'); else opened.delete('info'); } }, true);
+let typing = 0; document.addEventListener('input', e => { if (e.target.id !== 'q') return; clearTimeout(typing); typing = setTimeout(() => { q = e.target.value.trim(); lim = PAGE; part(); }, 180); });
+document.addEventListener('submit', e => {
+  const f = e.target.closest('[data-map]'); if (!f) return; e.preventDefault(); const i = +f.dataset.map, v = new FormData(f), m = {}; PICK.forEach(p => { if (v.get(p[0]) !== '') m[p[0]] = +v.get(p[0]); });
+  if (m.amt === undefined ? m.dr === undefined || m.cr === undefined : m.dr !== undefined || m.cr !== undefined) { toast('حدد عمودي المدين والدائن، أو عمود المبلغ الواحد وحده'); return; }
+  const x = F[i].info; try { localStorage.setItem(KEEP, JSON.stringify(Object.assign(saved(), { [x.sign]: m }))); } catch (er) { /* المتصفح يمنع الحفظ: نكمل بدونه */ } read(i, { map: m, sheet: x.sheet, row: x.row }).then(() => { const o = F[1 - i], y = o.info; if (y && y.need === 'map' && y.sign === x.sign) return read(1 - i, { map: m, sheet: y.sheet, row: y.row }); }); // الملف الآخر له العناوين نفسها: لا نسأل مرتين
+});
+['dragover', 'dragleave', 'drop'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); const f = e.target.closest && e.target.closest('.face'); document.querySelectorAll('.face').forEach(x => x.classList.toggle('over', n === 'dragover' && x === f)); if (n === 'drop' && step === 'files' && !busy && e.dataTransfer.files.length) take(f ? +f.dataset.i : F[0].name ? 1 : 0, e.dataTransfer.files); }));
+addEventListener('beforeunload', e => { if (st && st.ops.length) e.preventDefault(); });
+render();
+})();
