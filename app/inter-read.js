@@ -139,6 +139,7 @@ function readRegister(src) {
   const { g, map: m, row } = src, rows = [], bad = [], sub = {}; let blank = 0, acct = '';
   for (let i = 0; i < row; i++) { const t = text(g.at(i, 0)); if (/register/i.test(t)) acct = t.replace(/register\s*:?/i, '').trim(); }
   for (let j = 0; j < g.cols; j++) { const t = norm(val(g.at(row + 1, j))); if (t === 'type' || t === 'memo') sub[t] = j; }
+  let who; for (let j = 0; j < g.cols; j++) if (norm(val(g.at(row, j))) === 'payee') who = j; // اسم العميل أو المورد، تحتاجه مطابقة بوكينج
   if (sub.type === undefined || sub.memo === undefined) fail('سجل نتسويت لا يحتوي سطر «Type / Account / Memo». صدّر السجل من Register مباشرة دون تعديل.');
   const order = dateOrder(g, row + 2, m.date); let last = false;
   // الرصيد الافتتاحي = رصيد أول حركة ناقص صافيها. لا نعتمده إلا إذا تسلسل عمود الرصيد في كل الحركات
@@ -153,7 +154,7 @@ function readRegister(src) {
     if (d === null || Number.isNaN(d) || Number.isNaN(inc) || Number.isNaN(dec)) { bad.push({ line: i + 1, why: d === null || Number.isNaN(d) ? 'تاريخ غير مفهوم' : 'مبلغ غير مفهوم', text: full.slice(0, 120) }); last = false; continue; }
     const b = amount(g.at(i, m.bal)), net = (inc || 0) - (dec || 0);
     if (b === null || Number.isNaN(b) || (run !== null && Math.abs(run + net - b) > 5)) chain = false; else if (run === null) open = b - net; run = b;
-    rows.push({ line: i + 1, id: '', acct, doc: text(g.at(i, m.doc)), date: d, type: '', curRaw: '', memo: '', dr: inc || 0, cr: dec || 0 }); last = true;
+    rows.push({ line: i + 1, id: '', acct, name: who === undefined ? '' : text(g.at(i, who)), doc: text(g.at(i, m.doc)), date: d, type: '', curRaw: '', memo: '', dr: inc || 0, cr: dec || 0 }); last = true;
   }
   return { rows, bad, totals: [], blank, order, lines: null, open: chain ? open : null, broken: !chain };
 }
@@ -226,6 +227,19 @@ function merge(L) {
   return { ok: true, kind: 'multi', parts, rows, stats, accounts, notes, opening, count: rows.length, from: Math.min(...M.map(x => x.file.from)), to: Math.max(...M.map(x => x.file.to)) };
 }
 
+/* هل يسجل الحسابان العملية الواحدة بالإشارة نفسها؟ نعد المبالغ المتقابلة والمتساوية */
+function sameSign(a, b) {
+  const have = new Map(); a.rows.forEach(r => { const k = r.cur + r.net; have.set(k, (have.get(k) || 0) + 1); });
+  let same = 0, opposite = 0; const used = {}; b.rows.forEach(r => { if (!r.net) return; const take = (net, tag) => { const k = r.cur + net, u = used[tag + k] || 0; if (u < (have.get(k) || 0)) { used[tag + k] = u + 1; return 1; } return 0; }; same += take(r.net, 's'); opposite += take(-r.net, 'o'); });
+  return same > opposite * 1.5 && same >= 2;
+}
+/* يقلب إشارة ملف كامل: المدين دائن والعكس */
+function flip(f) {
+  const neg = o => { const x = {}; for (const k in o) x[k] = -o[k]; return x; }, sw = s => ({ count: s.count, dr: s.cr, cr: s.dr, net: -s.net }), each = (o, g) => { const x = {}; for (const k in o) x[k] = g(o[k]); return x; };
+  const out = Object.assign({}, f, { rows: f.rows.map(r => Object.assign({}, r, { dr: r.cr, cr: r.dr, net: -r.net })), stats: each(f.stats, sw), accounts: each(f.accounts, a => ({ count: a.count, cur: each(a.cur, sw) })), opening: neg(f.opening || {}) });
+  if (f.parts) out.parts = f.parts.map(flip); return out;
+}
+
 /* ---------- معرفة الطرفين ---------- */
 const words = s => norm(s).replace(/[^\u0621-\u064aa-z0-9 ]/g, ' ').split(' ').filter(w => w && !/^(شركه|ل|و|llc)$/.test(w)).map(w => w.replace(/^ال(?=.{3})/, ''));
 /* اسم الحساب يذكر الشركة الأخرى: «جاري شركة ب» موجود في دفاتر الشركة أ. بادئة رقم القيد لا تكفي، فقد تحمل حركة بادئة الشركة الأخرى */
@@ -244,6 +258,6 @@ function sides(a, b, companies) {
 /* الفارق لكل عملة: مجموع صافي الطرفين، والمفروض صفر. كل عملة مستقلة */
 function gaps(a, b) { const o = {}; [a, b].forEach((f, i) => Object.keys(f.stats).forEach(c => { const g = o[c] = o[c] || { a: 0, b: 0, na: 0, nb: 0, gap: 0 }; g[i ? 'b' : 'a'] = f.stats[c].net + ((f.opening || {})[c] || 0); g[i ? 'nb' : 'na'] = f.stats[c].count; g.gap = g.a + g.b; })); return o; }
 
-const api = { merge, detect, read, openingRows, pickAccounts, sides, gaps, currency, CURRENCIES, amount, date, norm, plain, iso, fmtDay, day, money };
+const api = { merge, flip, sameSign, detect, read, openingRows, pickAccounts, sides, gaps, currency, CURRENCIES, amount, date, norm, plain, iso, fmtDay, day, money };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.InterRead = api;
 })(typeof self !== 'undefined' ? self : this);

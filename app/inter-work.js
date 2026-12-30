@@ -3,11 +3,13 @@
 /* global importScripts, XLSX, ExcelJS, InterRead, Inter, InterReview, InterSheet, InterKeep */
 importScripts('inter-read.js', 'inter-engine.js', 'inter-review.js', 'inter-keep.js');
 const books = [{}, {}], parts = [{}, {}], files = [null, null]; // parts: كل ملف مقروء في طرفه، وfiles: ملفات الطرف مدمجة
-let keys = [[], []], names = [[], []]; let raw = null, hint = null, pack = null, words = [];
+let flipped = false; let keys = [[], []], names = [[], []]; let raw = null, hint = null, pack = null, words = [];
 const lib = (name, src) => { if (!self[name]) importScripts(src); };
 const lean = f => { const o = Object.assign({}, f); delete o.rows; delete o.parts; return o; };
 /* accounts: لكل طرف { رقم الملف: الحسابات المختارة منه } */
-const sideFile = (s, accounts) => InterRead.merge(keys[s].map((k, n) => ({ name: names[s][n], file: accounts && accounts[s] && accounts[s][k] ? InterRead.pickAccounts(parts[s][k], accounts[s][k]) : parts[s][k] })));
+const sideFile = (s, accounts) => turn(s, InterRead.merge(keys[s].map((k, n) => ({ name: names[s][n], file: accounts && accounts[s] && accounts[s][k] ? InterRead.pickAccounts(parts[s][k], accounts[s][k]) : parts[s][k] }))));
+/* حسابان من دفاتر واحدة قد يُسجَّلان بالإشارة نفسها: نقلب الثاني ليتقابلا */
+const turn = (s, f) => (s !== 1 || !flipped ? f : InterRead.flip(f));
 const JOB = {
   read: ({ slot, part, buf, opt }) => {
     lib('XLSX', 'lib/xlsx-0.20.3.min.js');
@@ -16,6 +18,7 @@ const JOB = {
   },
   merge: ({ slot, list }) => { keys[slot] = list.map(x => x.part); names[slot] = list.map(x => x.name); files[slot] = null; files[slot] = sideFile(slot); return lean(files[slot]); },
   sides: ({ companies }) => InterRead.sides(files[0], files[1], companies),
+  signs: () => { flipped = false; files[0] = sideFile(0); files[1] = sideFile(1); flipped = InterRead.sameSign(files[0], files[1]); files[1] = sideFile(1); return { flipped, files: [lean(files[0]), lean(files[1])] }; },
   /* order: أي ملف هو الطرف الأول. accounts: الحسابات المختارة لكل ملف. to: تاريخ المطابقة */
   /* prev: آخر مطابقة معتمدة، فنبدأ بعدها. learn: ما أكده المستخدم سابقاً */
   match: ({ order, accounts, to, prev, learn }) => {

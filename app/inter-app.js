@@ -4,7 +4,7 @@
 'use strict';
 const X = window.CTX, R = window.InterRead, I = window.Inter, V = window.InterReview, app = document.getElementById('app'), acts = document.getElementById('acts'), sync = document.getElementById('sync'), $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const N = [X.a.name, X.b.name], num = n => '<span class="num' + (n < 0 ? ' neg' : '') + '">' + R.money(n) + '</span>', day = n => '<span class="num">' + R.fmtDay(n) + '</span>';
+const N = [X.a.name, X.b.name], FREE = !!X.free, num = n => '<span class="num' + (n < 0 ? ' neg' : '') + '">' + R.money(n) + '</span>', day = n => '<span class="num">' + R.fmtDay(n) + '</span>';
 const PAGE = 60, F = [{ parts: [] }, { parts: [] }]; let nextPart = 1; let step = 'files', err = '', sides = null, order = null, picked = [null, null], to = '', busy = '', st = null, sum = null, cut = 0;
 let cur = '', tab = 'look', q = '', lim = PAGE, sel = new Set(), opened = new Set(), told = new Map(), alts = new Map(), who = '';
 /* kept: ما في القاعدة. ro: نعرض مطابقة معتمدة ولا نغيّرها. draft: رقم المسودة المحفوظة */
@@ -34,7 +34,7 @@ function download(data, name) { const a = document.createElement('a'); a.href = 
 /* ---------- الحفظ ---------- */
 /* المسودة تُحفظ وحدها بعد كل قرار. حفظ واحد في كل مرة، والأحدث يكفي */
 const lastKey = () => (kept.list.length ? kept.list[kept.list.length - 1].k : ''), lastCut = () => (kept.last ? kept.last.to : null), words = () => (kept.learn && kept.learn.words || []).filter(w => w.n > 1);
-const status = () => (step !== 'result' || ro ? '' : bad ? 'لم يُحفظ عملك' : dirty || saving ? 'جارٍ الحفظ' : 'محفوظ، ولم يُعتمد بعد');
+const status = () => (step !== 'result' || ro ? '' : FREE ? 'لا تُحفظ: صدّرها إلى إكسل' : bad ? 'لم يُحفظ عملك' : dirty || saving ? 'جارٍ الحفظ' : 'محفوظ، ولم يُعتمد بعد');
 function flag() { sync.textContent = status(); sync.classList.toggle('miss', !!bad && step === 'result' && !ro); const p = $('#unsaved'); if (p) { p.hidden = !bad; p.querySelector('span').textContent = bad; } }
 function touch() { if (ro) return; dirty = true; bad = ''; flag(); clearTimeout(slow); slow = setTimeout(flush, 900); }
 async function flush() {
@@ -96,7 +96,16 @@ async function take(i, files) {
 function filesList() {
   return F.some(f => f.parts.length) ? '<div class="files">' + F.map((f, i) => '<ul>' + (f.parts.length ? '<li><b>' + (i ? 'ملفات الكشف الثاني' : 'ملفات الكشف الأول') + '</b></li>' : '') + f.parts.map(p => '<li><span>' + esc(p.name) + (p.info && p.info.ok ? '<small>' + V.moves(p.info.count) + '، من ' + day(p.info.from) + ' إلى ' + day(p.info.to) + '</small>' : '') + '</span><button class="btn small" data-a="unfile" data-i="' + i + '" data-p="' + p.id + '" aria-label="احذف ' + esc(p.name) + '">حذف</button></li>').join('') + (f.parts.length ? '<li><button class="btn small" data-a="file" data-i="' + i + '">أضف ملفاً آخر لهذا الطرف</button></li>' : '') + '</ul>').join('') + '</div>' : '';
 }
+const accName = (info, i) => { const L = Object.keys(info.accounts).filter(Boolean); return L.length === 1 ? L[0].replace(/[\\\/?*\[\]:']/g, ' ').slice(0, 28).trim() : i ? 'الحساب الثاني' : 'الحساب الأول'; }; // حدود أسماء أوراق الإكسل
+/* مطابقة حرة: لا شركات، الملف الأول طرف والثاني طرف، والاسم من الكشف */
+async function knowFree() {
+  const s = await job('signs'); F.forEach((f, i) => { f.info = s.files[i]; });
+  F.forEach((f, i) => { N[i] = accName(f.info, i); }); if (N[0].slice(0, 20) === N[1].slice(0, 20)) { N[0] = 'الحساب الأول'; N[1] = 'الحساب الثاني'; } X.a.name = N[0]; X.b.name = N[1];
+  picked = [null, null]; order = [0, 1]; to = R.iso(Math.max(F[0].info.to, F[1].info.to));
+  sides = { ok: true, text: 'الطرف الأول «' + N[0] + '»، والثاني «' + N[1] + '».' + (s.flipped ? ' الحسابان مسجلان بالإشارة نفسها، فقلبنا إشارة الثاني (المدين دائن) ليتقابلا، في الشاشة والإكسل.' : '') };
+}
 async function know() {
+  if (X.free) return knowFree();
   const s = await job('sides', { companies: X.all }).catch(e => ({ ok: false, why: e.message })); picked = [null, null]; order = null; sides = s; to = R.iso(Math.max(F[0].info.to, F[1].info.to));
   if (!s.ok) { if (s.why) { err = s.why; sides = null; } return; }
   order = [s.owners.indexOf(X.a.code), s.owners.indexOf(X.b.code)];
@@ -113,7 +122,7 @@ function partNeeds(f, i) {
 }
 function face(i) {
   const f = F[i], x = f.info, k = order && !order.includes(-1) ? order.indexOf(i) : i; // بعد القراءة نكتب صاحب الملف الفعلي، ولو رُفع الملفان معكوسين
-  return '<button class="face ' + (i ? 'bank' : 'book') + '" data-a="file" data-i="' + i + '"><b>' + (i ? 'الكشف الثاني' : 'الكشف الأول') + '</b><span>' + 'حساب جاري ' + esc(N[1 - k]) + ' من دفاتر ' + esc(N[k]) + '</span>' + (f.parts.some(p => p.busy) ? '<span class="got">جارٍ القراءة</span>' : x && x.ok ? '<span class="got">' + (f.parts.length > 1 ? f.parts.length + ' ملفات' : esc(f.name)) + '<br>' + V.moves(x.count) + '، من ' + day(x.from) + ' إلى ' + day(x.to) + '</span>' : f.name ? '<span class="got">' + esc(f.name) + '</span>' : '') + '</button>';
+  return '<button class="face ' + (i ? 'bank' : 'book') + '" data-a="file" data-i="' + i + '"><b>' + (i ? 'الكشف الثاني' : 'الكشف الأول') + '</b><span>' + (FREE ? 'كشف حساب من نتسويت أو إكسل' : 'حساب جاري ' + esc(N[1 - k]) + ' من دفاتر ' + esc(N[k])) + '</span>' + (f.parts.some(p => p.busy) ? '<span class="got">جارٍ القراءة</span>' : x && x.ok ? '<span class="got">' + (f.parts.length > 1 ? f.parts.length + ' ملفات' : esc(f.name)) + '<br>' + V.moves(x.count) + '، من ' + day(x.from) + ' إلى ' + day(x.to) + '</span>' : f.name ? '<span class="got">' + esc(f.name) + '</span>' : '') + '</button>';
 }
 function confirmBox() {
   if (!F.every(f => f.info) || !sides) return ''; const O = order || [0, 1], g = R.gaps(F[O[0]].info, F[O[1]].info);
@@ -124,7 +133,7 @@ function confirmBox() {
   return '<section class="confirm"><h3>تأكد قبل المطابقة</h3>' + who + pick + acc + (order ? '<div class="wrap"><table class="gaps"><thead><tr><th>العملة</th><th class="num">' + esc(N[0]) + '</th><th class="num">' + esc(N[1]) + '</th><th class="num">الفارق</th></tr></thead><tbody>' + Object.keys(g).map(c => '<tr><td><b>' + esc(c) + '</b></td><td class="num">' + num(g[c].a) + '<small>' + V.moves(g[c].na) + '</small></td><td class="num">' + num(g[c].b) + '<small>' + V.moves(g[c].nb) + '</small></td><td class="num"><b>' + num(g[c].gap) + '</b></td></tr>').join('') + '</tbody></table></div>' : '') + (kept.last ? '<p class="foot">الجدول من الملفين وحدهما. الفارق بعد المطابقة يشمل المعتمد السابق أيضاً.</p>' + F.map((f, i) => (f.info.from > lastCut() + 1 ? '<p class="foot"><b>الملف ' + (i ? 'الثاني' : 'الأول') + ' يبدأ من ' + day(f.info.from) + '، وآخر مطابقة كانت حتى ' + day(lastCut()) + '. تأكد أنه لا توجد حركات بينهما.</b></p>' : '')).join('') : '') + (notes ? '<ul class="hints">' + notes + '</ul>' : '') +
     '<div class="go"><label>المطابقة حتى تاريخ<input type="date" id="to" value="' + to + '" min="' + R.iso(kept.last ? lastCut() + 1 : Math.min(F[0].info.from, F[1].info.from)) + '"></label><button class="btn main" data-a="run"' + (order ? '' : ' disabled') + '>صحيح، ابدأ المطابقة</button><span class="hint">آخر حركة في الملف الأول ' + day(F[0].info.to) + '، وفي الثاني ' + day(F[1].info.to) + '. ' + (F[0].info.to !== F[1].info.to ? 'إذا كان أحد الكشفين مأخوذاً حتى تاريخ أقدم فاختر الأقدم، حتى لا تظهر حركات كأنها لم تقيد.' : '') + '</span></div></section>';
 }
-const fileScreen = () => '<div class="start"><h2>مطابقة ' + esc(N[0]) + ' مع ' + esc(N[1]) + '</h2><p class="lead">ارفع كشف الحساب الجاري من دفاتر كل شركة كما صدّرته من نتسويت. إذا كان للشركة أكثر من حساب، ارفع كل ملفاتها في خانتها. الملفان يُقرآن داخل جهازك، وتُحفظ المطابقة في قاعدة قسطاس الخاصة بك.</p>' + shelf() + '<div class="faces">' + face(0) + face(1) + '</div>' + filesList() + (err ? '<div class="err" role="alert">' + esc(err) + '</div>' : '') + F.map(fileNeeds).join('') + confirmBox() + '</div>';
+const fileScreen = () => '<div class="start"><h2>' + (FREE ? 'مطابقة أي حسابين' : 'مطابقة ' + esc(N[0]) + ' مع ' + esc(N[1])) + '</h2><p class="lead">' + (FREE ? 'ارفع كشف كل حساب في خانة، من شركة واحدة أو شركتين. يمكنك رفع أكثر من ملف للطرف الواحد. الملفات تُقرأ داخل جهازك، ولا تُحفظ هذه المطابقة: صدّرها إلى إكسل.' : 'ارفع كشف الحساب الجاري من دفاتر كل شركة كما صدّرته من نتسويت. إذا كان للشركة أكثر من حساب، ارفع كل ملفاتها في خانتها. الملفان يُقرآن داخل جهازك، وتُحفظ المطابقة في قاعدة قسطاس الخاصة بك.') + '</p>' + shelf() + '<div class="faces">' + face(0) + face(1) + '</div>' + filesList() + (err ? '<div class="err" role="alert">' + esc(err) + '</div>' : '') + F.map(fileNeeds).join('') + confirmBox() + '</div>';
 
 async function run() {
   const t = $('#to').value, d = t && R.day(...t.split('-').map(Number)); if (!d) { toast('اختر تاريخ المطابقة'); return; } if (kept.last && d <= lastCut()) { toast('توجد مطابقة معتمدة حتى ' + R.fmtDay(lastCut()) + '. اختر تاريخاً بعدها'); return; } to = t; busy = 'جارٍ مطابقة الكشفين'; err = ''; render();
@@ -182,7 +191,7 @@ function gapView() {
   const l = V.lines(st, cur, N), go = { red0: 'red', red1: 'red', open: 'diff', diff: 'diff', pool: 'diff', rev: 'rev', ok: '' };
   return '<div class="why"><header><h3>الفارق في حساب ' + esc(cur) + '</h3>' + num(l.gap) + '</header>' + l.rows.filter(x => x.items.length).map(x => '<div class="rest"><div>' + esc(x.text) + ' <small>(' + x.items.length + ')</small>' + (go[x.k] ? ' <button class="link" data-a="tab" data-t="' + go[x.k] + '"' + (x.k.startsWith('red') ? ' data-w="' + x.k.slice(3) + '"' : '') + '>عرضها</button>' : '') + '</div>' + num(x.sum) + '</div>').join('') + '<div class="rest total"><div>المجموع' + (l.sum === l.gap ? '، ويساوي الفارق تماماً' : '، ولا يساوي الفارق') + '</div>' + num(l.sum) + '</div></div><p class="foot">الفارق هو رصيد ' + esc(N[0]) + ' ' + num(V.total(inCur(st.a))) + ' زائد رصيد ' + esc(N[1]) + ' ' + num(V.total(inCur(st.b))) + '، والمفروض أن يكون صفراً.' + st.base.marks.filter(m => m.cut < st.base.to && m.cur[cur]).slice(-1).map(m => ' وكان الفارق وقت مطابقة ' + day(m.cut) + ' ' + num(m.cur[cur].gap) + '.').join('') + '</p>';
 }
-const big = (x, y) => Math.abs(y.net) - Math.abs(x.net) || at(x) - at(y), sideChips = () => '<div class="chips">' + [['', 'الشركتان'], ['0', 'قيود ' + N[0]], ['1', 'قيود ' + N[1]]].map(c => '<button data-a="who" data-w="' + c[0] + '" aria-pressed="' + (who === c[0]) + '">' + esc(c[1]) + '</button>').join('') + '</div>', mine = r => who === '' || r.side === +who;
+const big = (x, y) => Math.abs(y.net) - Math.abs(x.net) || at(x) - at(y), sideChips = () => '<div class="chips">' + [['', FREE ? 'الطرفان' : 'الشركتان'], ['0', 'قيود ' + N[0]], ['1', 'قيود ' + N[1]]].map(c => '<button data-a="who" data-w="' + c[0] + '" aria-pressed="' + (who === c[0]) + '">' + esc(c[1]) + '</button>').join('') + '</div>', mine = r => who === '' || r.side === +who;
 function body() {
   if (q) return sideChips() + table(inCur(st.all).filter(mine).filter(V.finder(q)).sort(big), 'لا توجد حركة بهذا المبلغ أو الرقم أو الكلمة في ' + esc(cur) + '.');
   if (tab === 'alert') return alertView(); if (tab === 'gap') return gapView(); if (tab === 'red') return sideChips() + '<p class="foot">' + (who === '0' ? 'مقيدة في ' + esc(N[0]) + ' ولم تقيد في ' + esc(N[1]) : who === '1' ? 'مقيدة في ' + esc(N[1]) + ' ولم تقيد في ' + esc(N[0]) : 'حركات موجودة عند شركة واحدة فقط') + '. اضغط الحركة لترى ماذا فحصنا.</p>' + table(inCur(st.open).filter(mine).sort(big), 'لا توجد حركات ناقصة.');
@@ -197,7 +206,7 @@ function dock() {
 }
 function resultScreen() {
   const h = ro && (kept.list.find(x => x.k === ro) || {}), mark = st.base.marks.filter(m => m.cut < st.base.to).slice(-1)[0], held = mark ? st.all.filter(r => !r.old && r.date <= mark.cut).length : 0;
-  return '<p class="unsaved" id="unsaved"' + (bad ? '' : ' hidden') + '><span>' + esc(bad) + '</span> <button class="btn small" data-a="save">أعد الحفظ</button></p><p class="foot">' + (ro ? '<b>مطابقة معتمدة حتى ' + day(st.base.to) + '</b>، اعتمدها ' + esc(h.by) + ' في ' + esc(h.at) + '.' : 'المطابقة حتى ' + day(st.base.to) + '.' + (mark ? ' تمت المطابقة قبلها حتى ' + day(mark.cut) + '، ومعنا منها ' + V.moves(held) + ' لم تُحل.' : '')) + (st.base.unseen && !ro ? ' ' + V.moves(st.base.unseen) + ' معتمدة أقدم من بداية الكشفين، فلم نفحص هل تغيّرت.' : '') + (cut && !ro ? ' خارج المطابقة: ' + V.moves(cut) + ' بعد هذا التاريخ.' : '') + (st.halted ? ' بعض المجموعات كبيرة جداً ولم تُفحص كل احتمالاتها.' : '') + '</p>' + cards() + '<div class="tools find"><input type="search" id="q" placeholder="ابحث بمبلغ أو رقم قيد أو أي كلمة، في الشركتين معاً" value="' + esc(q) + '" aria-label="بحث">' + (ro ? '' : '<button class="btn" data-a="undo"' + (st.ops.length ? '' : ' disabled') + '>تراجع عن آخر خطوة</button>') + '</div><div id="tabs">' + tabs() + '</div><div class="pane" id="pane">' + body() + '</div><div id="dock">' + dock() + '</div>';
+  return '<p class="unsaved" id="unsaved"' + (bad ? '' : ' hidden') + '><span>' + esc(bad) + '</span> <button class="btn small" data-a="save">أعد الحفظ</button></p><p class="foot">' + (ro ? '<b>مطابقة معتمدة حتى ' + day(st.base.to) + '</b>، اعتمدها ' + esc(h.by) + ' في ' + esc(h.at) + '.' : 'المطابقة حتى ' + day(st.base.to) + '.' + (mark ? ' تمت المطابقة قبلها حتى ' + day(mark.cut) + '، ومعنا منها ' + V.moves(held) + ' لم تُحل.' : '')) + (st.base.unseen && !ro ? ' ' + V.moves(st.base.unseen) + ' معتمدة أقدم من بداية الكشفين، فلم نفحص هل تغيّرت.' : '') + (cut && !ro ? ' خارج المطابقة: ' + V.moves(cut) + ' بعد هذا التاريخ.' : '') + (st.halted ? ' بعض المجموعات كبيرة جداً ولم تُفحص كل احتمالاتها.' : '') + '</p>' + cards() + '<div class="tools find"><input type="search" id="q" placeholder="ابحث بمبلغ أو رقم قيد أو أي كلمة، ' + (FREE ? 'في الطرفين معاً' : 'في الشركتين معاً') + '" value="' + esc(q) + '" aria-label="بحث">' + (ro ? '' : '<button class="btn" data-a="undo"' + (st.ops.length ? '' : ' disabled') + '>تراجع عن آخر خطوة</button>') + '</div><div id="tabs">' + tabs() + '</div><div class="pane" id="pane">' + body() + '</div><div id="dock">' + dock() + '</div>';
 }
 function render() {
   document.body.classList.toggle('busy', !!busy);
@@ -276,6 +285,6 @@ document.addEventListener('submit', e => {
   const p = F[i].parts.find(y => y.id === +f.dataset.p), x = p.info; try { localStorage.setItem(KEEP, JSON.stringify(Object.assign(saved(), { [x.sign]: m }))); } catch (er) { /* المتصفح يمنع الحفظ: نكمل بدونه */ } read(i, p, { map: m, sheet: x.sheet, row: x.row }).then(async () => { for (const [k, side] of F.entries()) for (const o of side.parts) { const y = o.info; if (y && y.need === 'map' && y.sign === x.sign) await read(k, o, { map: m, sheet: y.sheet, row: y.row }); } }); // الملفات الأخرى بالعناوين نفسها: لا نسأل مرتين
 });
 ['dragover', 'dragleave', 'drop'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); const f = e.target.closest && e.target.closest('.face'); document.querySelectorAll('.face').forEach(x => x.classList.toggle('over', n === 'dragover' && x === f)); if (n === 'drop' && step === 'files' && !busy && e.dataTransfer.files.length) take(f ? +f.dataset.i : null, e.dataTransfer.files); }));
-addEventListener('beforeunload', e => { if (dirty || saving) e.preventDefault(); });
+addEventListener('beforeunload', e => { if (dirty || saving || FREE && step === 'result') e.preventDefault(); });
 begin();
 })();

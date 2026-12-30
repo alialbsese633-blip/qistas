@@ -88,6 +88,12 @@ const D = 46100, say = f => f.problems.map(p => p.line + ':' + p.why);
   const cut = R.read(X, book({ R: [...head, ...row('1/2/2026', 'J1', null, 50, -1050), ...row('2/2/2026', 'J2', 70, null, -900)] }), { cur: 'SAR' });
   is('رصيد لا يتسلسل لا يُعتمد ونقول ذلك', [cut.opening, cut.notes.some(t => /لا يتسلسل/.test(t))], [{}, true]);
 }
+{ // حسابان بالإشارة نفسها يُقلب ثانيهما
+  const F = (...nets) => ({ rows: nets.map(n => ({ cur: 'سعودي', net: n, dr: Math.max(n, 0), cr: Math.max(-n, 0) })), stats: { 'سعودي': { count: nets.length, dr: 0, cr: 0, net: nets.reduce((s, n) => s + n, 0) } }, accounts: {}, opening: { 'سعودي': 7 } });
+  is('الإشارة نفسها', [R.sameSign(F(10, -20, 30), F(10, -20, 30)), R.sameSign(F(10, -20, 30), F(-10, 20, -30))], [true, false]);
+  const y = R.flip(F(10, -20));
+  is('القلب', [y.rows.map(r => [r.net, r.dr, r.cr]), y.stats['سعودي'].net, y.opening['سعودي']], [[[-10, 0, 10], [20, 20, 0]], 10, -7]);
+}
 { // أكثر من ملف في الطرف الواحد
   const head = name => [['Register: ' + name], ['Date', 'Number', 'Payee', '', 'Increase', 'Decrease', 'Balance'], ['', 'Type', 'Account', 'Memo']];
   const row = (d, n, inc, dec, bal) => [[d, n, '', '', inc, dec, bal], ['', 'Journal', 'x', n]];
