@@ -471,6 +471,22 @@ function check(res, A, B) {
   Object.keys(raw).forEach(c => { if (raw[c] !== (got[c] || 0)) bad.push('مجموع الحالات لا يساوي فارق الملفين في ' + c); });
   return bad;
 }
-const api = { match, check, summary, parse, tail, TOL };
+/* كما يفعل المحاسب: إذا تطابق الرصيد فما بقي دون مقابل (خصم، عكس، تقسيط) مجموعه صفر، فيُغلق معاً ولا يُسأل عنه */
+function settleBalance(res) {
+  const all = res.a.concat(res.b), closed = [];
+  Array.from(new Set(all.map(r => r.cur))).forEach(cur => {
+    const diffs = res.links.filter(g => g.type === 'diff' && !g.old && g.rows[0].cur === cur); let rows = res.open.filter(r => r.cur === cur).concat(...diffs.map(g => g.rows)), left = null;
+    if (rows.length && Math.abs(total(rows)) > TOL) { // الفارق كله حركة واحدة معلقة: نتركها وحدها ونغلق الباقي
+      left = res.open.filter(r => r.cur === cur && Math.abs(r.net - total(rows)) <= TOL).sort(order).pop(); if (!left) return; rows = rows.filter(r => r !== left);
+    }
+    res.links.forEach(g => { if (g.type === 'ok' && g.conf === 'maybe' && g.rows[0].cur === cur) g.conf = 'likely'; });
+    closed.push(cur); if (!rows.length) return;
+    diffs.forEach(g => res.links.splice(res.links.indexOf(g), 1)); res.open = res.open.filter(r => r.cur !== cur || r === left);
+    const two = new Set(rows.map(r => r.side)).size === 2; if (!two && total(rows) !== 0) return; const g = { type: two ? 'ok' : 'rev', conf: 'likely', kind: 'balance', sum: total(rows), rows: rows.sort((a, b) => a.side - b.side || order(a, b)), why: 'الرصيد مطابق: هذه الحركات (خصومات وعكوسات وتقسيط) مجموعها صفر، فأُغلقت معاً دون ربط سطر بسطر' };
+    rows.forEach(r => { r.link = g; delete r.checked; }); res.links.push(g);
+  });
+  return closed;
+}
+const api = { settleBalance, match, check, summary, parse, tail, TOL };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Inter = api;
 })(typeof self !== 'undefined' ? self : this);

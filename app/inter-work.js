@@ -3,7 +3,7 @@
 /* global importScripts, XLSX, ExcelJS, InterRead, Inter, InterReview, InterSheet, InterKeep */
 importScripts('inter-read.js', 'inter-engine.js', 'inter-review.js', 'inter-keep.js');
 const books = [{}, {}], parts = [{}, {}], files = [null, null]; // parts: كل ملف مقروء في طرفه، وfiles: ملفات الطرف مدمجة
-let flipped = false; let keys = [[], []], names = [[], []]; let raw = null, hint = null, pack = null, words = [];
+let flipped = false, source = null; let keys = [[], []], names = [[], []]; let raw = null, hint = null, pack = null, words = [];
 const lib = (name, src) => { if (!self[name]) importScripts(src); };
 const lean = f => { const o = Object.assign({}, f); delete o.rows; delete o.parts; return o; };
 /* accounts: لكل طرف { رقم الملف: الحسابات المختارة منه } */
@@ -28,6 +28,7 @@ const JOB = {
     words = learn || []; let got, k = null; if (prev) k = InterKeep.next(prev, full, to);
     const go = k ? k.free : upto, res = Inter.match(go[0], go[1], { keep: true, learn: words }); hint = res;
     if (k) { const j = InterKeep.join(k, res); got = j; const past = s => k.old.concat(k.hold).reduce((L, g) => L.concat(g.rows.filter(r => r.side === s)), []); raw = [0, 1].map(s => past(s).concat(k.free[s])); } else { got = res; raw = upto; }
+    source = { chosen, to }; Inter.settleBalance(got);
     got.links.forEach((g, i) => { g.id = i + 1; }); const bad = Inter.check(got, raw[0], raw[1]); if (bad.length) throw new Error('المطابقة لم تجتز الفحص: ' + bad.slice(0, 3).join('، '));
     pack = Object.assign(InterReview.pack(got), { to, from: raw[0].concat(raw[1]).reduce((m, r) => Math.min(m, r.date), Infinity), marks: prev ? prev.marks : [], alerts: k ? k.alerts : [], unseen: k ? k.unseen : 0, cut: full[0].concat(full[1]).filter(r => r.date > to).length }); return pack;
   },
@@ -41,6 +42,20 @@ const JOB = {
   seal: ({ ops, had }) => {
     const st = InterReview.open(pack, ops); if (st.skipped.length) throw new Error('تعذّر تطبيق قرار من قراراتك: ' + st.skipped[0].why); const bad = Inter.check(st, raw[0], raw[1]); if (bad.length) throw new Error('المطابقة لم تجتز الفحص، فلا يمكن اعتمادها: ' + bad.slice(0, 3).join('، '));
     const m = InterKeep.mark(st, pack.to), l = InterKeep.learn(st, had); return { m, learn: { words: l.words, off: l.off }, pack: Object.assign(InterReview.pack(st), { taught: l.taught, to: pack.to, from: pack.from, cut: pack.cut, alerts: pack.alerts, marks: pack.marks.concat(m) }) };
+  },
+  /* آخر تاريخ يتساوى فيه الرصيدان: هو تاريخ المطابقة الذي يختاره المحاسب */
+  even: () => {
+    const L = [0, 1].map(s => files[s].rows), open = [0, 1].map(s => files[s].opening || {}), last = Math.min(files[0].to, files[1].to);
+    const dates = Array.from(new Set(L[0].concat(L[1]).map(r => r.date))).filter(d => d >= last - 45).sort((a, b) => b - a);
+    return dates.find(d => { const sum = {}; L.forEach((rows, s) => { for (const c in open[s]) sum[c] = (sum[c] || 0) + open[s][c]; rows.forEach(r => { if (r.date <= d) sum[r.cur] = (sum[r.cur] || 0) + r.net; }); }); return Object.values(sum).every(v => Math.abs(v) <= Inter.TOL); }) || null;
+  },
+  /* كشف المطابقة بشكل ملف المحاسب */
+  classic: async ({ ops, co }) => {
+    if (!source) throw new Error('هذا الشكل يحتاج الملفات نفسها. ارفع الكشفين من جديد ثم صدّر');
+    lib('ExcelJS', 'lib/exceljs-4.4.0.min.js'); if (!self.InterClassic) importScripts('inter-classic.js');
+    const st = InterReview.open(pack, ops), state = new Map(); st.links.forEach(g => g.rows.forEach(r => state.set(r.side + '|' + r.key, g.type === 'ok' ? 'ok' : g.type === 'rev' ? 'rev' : 'diff')));
+    const sides = source.chosen.map((f, s) => ({ name: co[s], parts: f.parts || [f], rows: f.rows, cur: (f.rows[0] || {}).cur }));
+    const out = await InterClassic.make(ExcelJS, { sides, to: source.to, status: (s, r) => state.get(s + '|' + r.key) || 'red' }); return { name: out.name, data: new Uint8Array(out.data) };
   },
   /* نعيد تطبيق القرارات هنا على نسخة المحرك الأصلية، ثم نفحص ونصدّر */
   excel: async ({ ops, cur, opt }) => {
