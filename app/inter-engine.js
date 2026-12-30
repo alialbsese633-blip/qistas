@@ -344,6 +344,40 @@ function match(A, B, opt) {
       if (!moved) break; }
   }
 
+  /* ل) على ما بقي معلّقاً فقط، فلا تغيّر ربطاً سابقاً: أنماط يراها المحاسب بعينه */
+  const written = r => new Set((R.plain(r.memo).replace(/(\d),(?=\d{3}(?!\d))/g, '$1').match(/\d+\.\d{1,3}(?![\d.])/g) || []).map(n => Math.round(n * 1000))); // مبالغ مكتوبة في البيان بكسورها
+  const loose = () => all.filter(r => free(r) && r.net && r.type !== 'opening');
+  function leftovers() {
+    // 1) المبلغ نفسه ومرجع نادر مشترك، ولو تأخر تقييده عند أحد الطرفين
+    loose().filter(a => !a.side).forEach(a => { if (!free(a)) return; const c = mirror(a).filter(b => free(b) && days(a, b) <= 92 && !clash([a], [b]) && Array.from(a.f.refs).some(x => x.length >= 4 && b.f.refs.has(x) && W.refScore(x) >= 5)); if (c.length !== 1) return; const v = look(a, c[0]); add('ok', [a, c[0]], 'likely', v.why.join('، '), { stage: 'late', score: v.e }); });
+    // 2) سطر واحد يساوي قيداً أو أكثر في الطرف الآخر، وبيانه يذكر هذه المبالغ
+    loose().sort((x, y) => Math.abs(y.net) - Math.abs(x.net) || order(x, y)).forEach(t => { if (!free(t)) return; const w = written(t); if (!w.size) return; const D = new Map();
+      loose().forEach(r => { if (r.side === t.side || r.cur !== t.cur || r.net * t.net >= 0 || days(r, t) > 92) return; (D.get(r.doc) || D.set(r.doc, []).get(r.doc)).push(r); });
+      const G = Array.from(D.values()).filter(L => w.has(Math.abs(total(L)))); if (!G.length || G.length > 8) return;
+      const L = [].concat(...G); if (Math.abs(total(L) + t.net) > TOL || L.length < 2) return;
+      add('ok', bySide([t].concat(L)), 'likely', 'بيان ' + t.doc + ' يذكر مبالغ ' + docsOf(L) + '، ومجموعها يساويه', { stage: 'written' }); });
+    // 3) أسطر قيد واحد الباقية كلها تساوي سطراً واحداً في الطرف الآخر
+    const P = new Map(); loose().forEach(r => { const k = r.side + r.cur + r.doc + (r.net < 0 ? '-' : '+'); (P.get(k) || P.set(k, []).get(k)).push(r); });
+    const hits = []; P.forEach(L => { if (L.length < 2) return; const c = mirror({ side: L[0].side, cur: L[0].cur, net: total(L) }).filter(x => free(x) && L.every(r => days(r, x) <= 10) && !clash(L, [x])); if (c.length === 1) hits.push({ L, t: c[0] }); });
+    hits.forEach(h => { const L = h.L.concat(h.t); if (!L.every(free) || hits.filter(o => o.t === h.t).length > 1) return; add('ok', bySide(L), 'maybe', 'أسطر ' + docsOf(h.L) + ' مجموعها يساوي ' + h.t.doc + '، فارق ' + Math.max(...h.L.map(r => days(r, h.t))) + ' يوم', { stage: 'split' }); });
+    // 4) عكس داخل الشركة نفسها: سطر يقول إنه عكس، ويساوي سطراً أو عدة أسطر سابقة
+    loose().filter(r => r.f.reverse).sort(order).forEach(r => { if (!free(r)) return; const near = loose().filter(o => o !== r && o.side === r.side && o.cur === r.cur && o.net * r.net < 0 && o.date <= r.date && r.date - o.date <= 120).sort((x, y) => days(x, r) - days(y, r) || order(x, y));
+      const one = near.find(o => o.net === -r.net && days(o, r) <= 45);
+      if (one) { add('rev', [one, r].sort(order), 'likely', 'عكس داخل الشركة نفسها: بيان ' + r.doc + ' يقول إنه عكس، والمبلغ يطابق ' + one.doc, { kind: 'amount', stage: 'undo' }); return; }
+      const kin = near.filter(o => !o.f.reverse && alike([o], [r]).common >= 6 && Math.abs(o.net) < Math.abs(r.net)).slice(0, 14), got = kin.length > 1 ? search(kin, -r.net, 6).found.filter(L => L.length > 1) : []; if (!got.length) return;
+      const age = L => L.reduce((s, o) => s + days(o, r), 0) / L.length, L = got.sort((x, y) => age(x) - age(y))[0];
+      add('rev', [r].concat(L).sort(order), 'maybe', 'عكس داخل الشركة نفسها: ' + L.length + ' أسطر مجموعها يساوي ' + r.doc, { kind: 'amount', stage: 'undo' }); });
+    // 5) المبلغ نفسه، وكلمات أو أسماء مشتركة، والبيانان يذكران الشهر نفسه أو التاريخ نفسه (قيود تُسجّل دفعة واحدة متأخرة)
+    const said = (a, b) => Array.from(a.f.months).some(m => b.f.months.has(m)) ? 'الشهر المذكور نفسه' : a.f.days.some(d => b.f.days.some(e => d[0] === e[0] && d[1] === e[1])) ? 'التاريخ المذكور نفسه' : '';
+    const named2 = []; loose().filter(a => !a.side).forEach(a => mirror(a).forEach(b => { if (!free(b) || days(a, b) > 120 || clash([a], [b])) return; const k = alike([a], [b]).common, w = said(a, b); if (w && k >= 6) named2.push({ a, b, k, w }); }));
+    named2.sort((x, y) => y.k - x.k || days(x.a, x.b) - days(y.a, y.b) || order(x.a, y.a) || order(x.b, y.b)).forEach(h => { if (free(h.a) && free(h.b)) add('ok', [h.a, h.b], 'maybe', 'المبلغ نفسه و' + h.w + ' وكلمات مشتركة، فارق ' + days(h.a, h.b) + ' يوم', { stage: 'month', score: h.k }); });
+    // 6) الوحيدان الباقيان بهذا المبلغ في الطرفين، ومعهما قرينة: كلمة مشتركة قريبة التاريخ، أو اسم واضح، أو مبلغ دقيق
+    const only = a => { const c = mirror(a).filter(free); return c.length === 1 && mirror(c[0]).filter(free).length === 1 ? c[0] : null; };
+    loose().filter(a => !a.side).forEach(a => { if (!free(a)) return; const b = only(a); if (!b || disjoint(a.f.types, b.f.types)) return; const gap = days(a, b), k = alike([a], [b]).common;
+      if (!(gap <= 7 && k > 0 || gap <= 15 && k >= 2 || k >= 10 && gap <= 120 || gap <= 31 && figures(a.net) >= 3)) return; const v = look(a, b);
+      add('ok', [a, b], 'maybe', 'المقابل الوحيد الباقي بنفس المبلغ، ' + v.why.concat(v.against.map(x => 'انتبه: ' + x)).join('، '), { stage: 'only', score: v.e }); });
+  }
+
   /* ك) قبل كتابة «لم تقيد»: ماذا فحصنا، وماذا وجدنا */
   function verdict(r, end) {
     const out = [], o = 1 - r.side, taken = mirror(r).filter(x => x.link), weak = taken.filter(x => x.link.conf === 'maybe'); let doubt = false;
@@ -376,6 +410,7 @@ function match(A, B, opt) {
   repair();
   all.filter(r => free(r) && r.net && Math.abs(r.net) <= TOL).forEach(r => add('ok', [r], 'sure', 'مبلغ كسور لا يتجاوز 0.01', { kind: 'tiny' }));
   pairs('weak', v => !v.against.includes('نوع العملية مختلف') && !v.against.includes('الشهر مختلف') && v.gap <= 10 && v.e >= 2.5);
+  leftovers();
   all.filter(r => free(r) && !r.net).forEach(r => add('rev', [r], 'sure', 'حركة مبلغها صفر', { kind: 'zero' }));
 
   const end = Math.max(...all.map(r => r.date), 0), open = all.filter(free); open.forEach(r => { r.checked = verdict(r, end); });
