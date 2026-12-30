@@ -27,7 +27,7 @@ function next(prev, files, to) {
   const alerts = [], gone = new Set(), free = [[], []]; let unseen = 0;
   files.forEach((L, s) => {
     const mine = all.filter(r => r.side === s), by = new Map(L.map(r => [r.key, r])), from = L.reduce((m, r) => Math.min(m, r.date), Infinity), used = new Set(), lost = [];
-    mine.forEach(r => { if (r.date < from) { unseen++; return; } if (by.has(r.key)) used.add(r.key); else { gone.add(r); lost.push(r); } });
+    mine.forEach(r => { if (r.type === 'opening') return; if (r.date < from) { unseen++; return; } if (by.has(r.key)) used.add(r.key); else { gone.add(r); lost.push(r); } });
     const spare = L.filter(r => !used.has(r.key)), extra = spare.filter(r => r.date <= to), late = extra.filter(r => r.date <= prev.to), taken = new Set();
     lost.forEach(r => { // القيد نفسه موجود لكن تغيّر فيه شيء، أو لم يعد موجوداً
       const c = spare.filter(x => !taken.has(x) && x.doc === r.doc && (!r.id || !x.id || x.id === r.id)).map(x => ({ x, v: (x.net === r.net) * 4 + (x.memo === r.memo) * 3 + (x.date === r.date) * 2 + (x.cur === r.cur) })).sort((p, q) => q.v - p.v || p.x.line - q.x.line)[0], now = c && c.v >= 2 ? c.x : null; if (now) taken.add(now);

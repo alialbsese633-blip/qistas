@@ -129,6 +129,7 @@ const refresh = () => { sum = I.summary(st); Object.keys(sum).forEach(c => { sum
 const CONF = { sure: 'مؤكد', likely: 'مرجّح', maybe: 'محتمل', user: 'يدوي' };
 function stateOf(x) {
   if (x.old) return ['past', 'معتمد سابقاً']; if (!x.rows) return ['red', 'لم تقيد في ' + N[1 - x.side]]; if (x.type === 'ok') return ['ok', x.conf === 'maybe' && !x.done ? 'ينتظر موافقتك' : x.kind === 'pool' && !x.detail ? 'مطابق بالإجمالي' : x.kind === 'pool' ? 'مطابق بالتفصيل' : 'مطابق'];
+  if (x.kind === 'opening') return x.type === 'ok' ? ['ok', 'يقابل الرصيد الافتتاحي'] : ['diff', 'فرق الرصيد الافتتاحي'];
   return x.type === 'diff' ? ['diff', x.kind === 'settle' ? 'قيد تسوية' : 'فرق مبلغ'] : x.type === 'pool' ? ['pool', 'مصاريف مجمعة فيها فرق'] : ['rev', x.kind === 'explicit' ? 'عكس صريح' : x.kind === 'amount' ? 'تقابل بالمبلغ' : 'قيود متقابلة'];
 }
 const tag = x => { const s = stateOf(x); return '<span class="st ' + s[0] + '">' + esc(s[1]) + '</span>'; }, at = r => st.all.indexOf(r);
@@ -168,7 +169,7 @@ function alertView() {
   return '<p class="foot">قارنّا الكشفين بما اعتمدته من قبل. القيد المعتمد الذي تغيّر أو حُذف رجع مقابله إلى هذه المطابقة.</p>' + L.slice(0, lim).map(x => '<article class="pair"><header><span class="st ' + T[x.t][0] + '">' + T[x.t][1] + '</span><span class="cf">دفاتر ' + esc(N[(x.was || x.now).side]) + '</span>' + (x.open ? '' : '<span class="cf">كان معتمداً</span>') + '</header><ul>' + (x.was ? row(x.now ? 'كان' : '', x.was) : '') + (x.now ? row(x.was ? 'وأصبح' : '', x.now) : '') + '</ul>' + (x.mate.length ? '<p class="rs">كان مربوطاً مع ' + esc(x.mate.join('، ')) + '</p>' : '') + '</article>').join('') + more(L.length);
 }
 function gapView() {
-  const l = V.lines(st, cur, N), go = { red0: 'red', red1: 'red', diff: 'diff', pool: 'diff', rev: 'rev', ok: '' };
+  const l = V.lines(st, cur, N), go = { red0: 'red', red1: 'red', open: 'diff', diff: 'diff', pool: 'diff', rev: 'rev', ok: '' };
   return '<div class="why"><header><h3>الفارق في حساب ' + esc(cur) + '</h3>' + num(l.gap) + '</header>' + l.rows.filter(x => x.items.length).map(x => '<div class="rest"><div>' + esc(x.text) + ' <small>(' + x.items.length + ')</small>' + (go[x.k] ? ' <button class="link" data-a="tab" data-t="' + go[x.k] + '"' + (x.k.startsWith('red') ? ' data-w="' + x.k.slice(3) + '"' : '') + '>عرضها</button>' : '') + '</div>' + num(x.sum) + '</div>').join('') + '<div class="rest total"><div>المجموع' + (l.sum === l.gap ? '، ويساوي الفارق تماماً' : '، ولا يساوي الفارق') + '</div>' + num(l.sum) + '</div></div><p class="foot">الفارق هو رصيد ' + esc(N[0]) + ' ' + num(V.total(inCur(st.a))) + ' زائد رصيد ' + esc(N[1]) + ' ' + num(V.total(inCur(st.b))) + '، والمفروض أن يكون صفراً.' + st.base.marks.filter(m => m.cut < st.base.to && m.cur[cur]).slice(-1).map(m => ' وكان الفارق وقت مطابقة ' + day(m.cut) + ' ' + num(m.cur[cur].gap) + '.').join('') + '</p>';
 }
 const big = (x, y) => Math.abs(y.net) - Math.abs(x.net) || at(x) - at(y), sideChips = () => '<div class="chips">' + [['', 'الشركتان'], ['0', 'قيود ' + N[0]], ['1', 'قيود ' + N[1]]].map(c => '<button data-a="who" data-w="' + c[0] + '" aria-pressed="' + (who === c[0]) + '">' + esc(c[1]) + '</button>').join('') + '</div>', mine = r => who === '' || r.side === +who;

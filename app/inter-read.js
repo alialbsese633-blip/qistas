@@ -141,6 +141,8 @@ function readRegister(src) {
   for (let j = 0; j < g.cols; j++) { const t = norm(val(g.at(row + 1, j))); if (t === 'type' || t === 'memo') sub[t] = j; }
   if (sub.type === undefined || sub.memo === undefined) fail('سجل نتسويت لا يحتوي سطر «Type / Account / Memo». صدّر السجل من Register مباشرة دون تعديل.');
   const order = dateOrder(g, row + 2, m.date); let last = false;
+  // الرصيد الافتتاحي = رصيد أول حركة ناقص صافيها. لا نعتمده إلا إذا تسلسل عمود الرصيد في كل الحركات
+  let open = null, run = null, chain = true;
   for (let i = row + 2; i < g.rows; i++) {
     const d = date(g.at(i, m.date), order), full = rowText(g, i);
     if (!full) { blank++; last = false; continue; }
@@ -149,9 +151,11 @@ function readRegister(src) {
     if ((d === null || edit) && last) { rows[rows.length - 1].type = text(g.at(i, sub.type)); rows[rows.length - 1].memo = text(g.at(i, sub.memo)); last = false; continue; }
     const inc = amount(g.at(i, m.inc)), dec = amount(g.at(i, m.dec));
     if (d === null || Number.isNaN(d) || Number.isNaN(inc) || Number.isNaN(dec)) { bad.push({ line: i + 1, why: d === null || Number.isNaN(d) ? 'تاريخ غير مفهوم' : 'مبلغ غير مفهوم', text: full.slice(0, 120) }); last = false; continue; }
+    const b = amount(g.at(i, m.bal)), net = (inc || 0) - (dec || 0);
+    if (b === null || Number.isNaN(b) || (run !== null && Math.abs(run + net - b) > 5)) chain = false; else if (run === null) open = b - net; run = b;
     rows.push({ line: i + 1, id: '', acct, doc: text(g.at(i, m.doc)), date: d, type: '', curRaw: '', memo: '', dr: inc || 0, cr: dec || 0 }); last = true;
   }
-  return { rows, bad, totals: [], blank, order, lines: null };
+  return { rows, bad, totals: [], blank, order, lines: null, open: chain ? open : null, broken: !chain };
 }
 function finish(r, src, opt) {
   const { rows, bad } = r, notes = [];
@@ -177,15 +181,23 @@ function finish(r, src, opt) {
   if (z) notes.push(n(z) + ' مبلغها صفر. قُرئت ولم تُحذف'); if (t) notes.push(n(t) + ' مبلغها 0.01 أو أقل. قُرئت ولم تُحذف');
   unknown.forEach(n => notes.push('عملة غير معروفة «' + n + '». ستظهر باسمها'));
   if (r.order === 'mdy') notes.push('التواريخ في هذا الملف مكتوبة بترتيب شهر/يوم، وقُرئت على هذا الأساس');
+  const opening = {};
+  if (r.open) { const c = rows[0].cur; opening[c] = r.open; notes.push('الرصيد الافتتاحي في السجل ' + money(r.open) + ' ' + c + '. يدخل في الفارق'); }
+  if (r.broken) notes.push('لم أستطع حساب الرصيد الافتتاحي لأن عمود الرصيد لا يتسلسل، فالفارق من الحركات فقط. صدّر السجل من Register دون تعديل أو ترتيب');
   const days = rows.map(x => x.date), lo = days.reduce((a, b) => Math.min(a, b), Infinity), hi = days.reduce((a, b) => Math.max(a, b), -Infinity);
-  return { ok: !problems.length, kind: src.kind, sheet: src.name, rows, problems, notes, stats, accounts, from: lo, to: hi, count: rows.length, lines: { all: r.lines, blank: r.blank, totals: r.totals.length, bad: bad.length }, totalOk };
+  return { ok: !problems.length, opening, kind: src.kind, sheet: src.name, rows, problems, notes, stats, accounts, from: lo, to: hi, count: rows.length, lines: { all: r.lines, blank: r.blank, totals: r.totals.length, bad: bad.length }, totalOk };
 }
 function add(o, k, x) { const s = o[k] = o[k] || { count: 0, dr: 0, cr: 0, net: 0 }; s.count++; s.dr += x.dr; s.cr += x.cr; s.net += x.net; }
 /* الجاري قد يكون موزعاً على أكثر من حساب في الشركة نفسها: نأخذ ما اختاره المستخدم ونعامله كحساب واحد */
 function pickAccounts(file, names) {
   const on = new Set(names), rows = file.rows.filter(r => on.has(r.acct)), stats = {}; if (!rows.length) fail('لم تختر أي حساب فيه حركات.'); rows.forEach(x => add(stats, x.cur, x));
   const accounts = {}; names.forEach(n => { if (file.accounts[n]) accounts[n] = file.accounts[n]; });
-  return Object.assign({}, file, { rows, stats, accounts, count: rows.length, from: rows.reduce((a, r) => Math.min(a, r.date), Infinity), to: rows.reduce((a, r) => Math.max(a, r.date), -Infinity) });
+  return Object.assign({}, file, { opening: names.length === Object.keys(file.accounts).length ? file.opening : {}, rows, stats, accounts, count: rows.length, from: rows.reduce((a, r) => Math.min(a, r.date), Infinity), to: rows.reduce((a, r) => Math.max(a, r.date), -Infinity) });
+}
+
+/* الرصيد الافتتاحي سطر كغيره، فيدخل في الفارق والخلاصة والتصدير من تلقاء نفسه */
+function openingRows(file) {
+  return Object.keys(file.opening || {}).map(c => { const net = file.opening[c]; return { line: 0, id: '', acct: '', doc: 'رصيد افتتاحي', date: file.from, type: 'opening', cur: c, memo: 'الرصيد الافتتاحي في السجل قبل ' + fmtDay(file.from), dr: Math.max(net, 0), cr: Math.max(-net, 0), net, key: 'opening|' + c + '|' + file.from }; });
 }
 
 /* ---------- معرفة الطرفين ---------- */
@@ -204,8 +216,8 @@ function sides(a, b, companies) {
   return { ok: true, owners: [pb.code, pa.code], text: say('الأول', pb, pa) + ' ' + say('الثاني', pa, pb) + ' صحيح؟' };
 }
 /* الفارق لكل عملة: مجموع صافي الطرفين، والمفروض صفر. كل عملة مستقلة */
-function gaps(a, b) { const o = {}; [a, b].forEach((f, i) => Object.keys(f.stats).forEach(c => { const g = o[c] = o[c] || { a: 0, b: 0, na: 0, nb: 0, gap: 0 }; g[i ? 'b' : 'a'] = f.stats[c].net; g[i ? 'nb' : 'na'] = f.stats[c].count; g.gap = g.a + g.b; })); return o; }
+function gaps(a, b) { const o = {}; [a, b].forEach((f, i) => Object.keys(f.stats).forEach(c => { const g = o[c] = o[c] || { a: 0, b: 0, na: 0, nb: 0, gap: 0 }; g[i ? 'b' : 'a'] = f.stats[c].net + ((f.opening || {})[c] || 0); g[i ? 'nb' : 'na'] = f.stats[c].count; g.gap = g.a + g.b; })); return o; }
 
-const api = { detect, read, pickAccounts, sides, gaps, currency, CURRENCIES, amount, date, norm, plain, iso, fmtDay, day, money };
+const api = { detect, read, openingRows, pickAccounts, sides, gaps, currency, CURRENCIES, amount, date, norm, plain, iso, fmtDay, day, money };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.InterRead = api;
 })(typeof self !== 'undefined' ? self : this);

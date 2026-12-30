@@ -120,6 +120,15 @@ function match(A, B, opt) {
   const mirror = r => { const L = []; for (let d = -TOL; d <= TOL; d++) at(1 - r.side, r.cur, -r.net + d).forEach(x => L.push(x)); return L; };
   const memo = new Map(), look = (x, y) => { const a = x.side ? y : x, b = x.side ? x : y; let m = memo.get(a); if (!m) memo.set(a, m = new Map()); let v = m.get(b); if (!v) m.set(b, v = evidence(a, b, W)); return v; };
 
+  /* أ) الرصيد الافتتاحي يقابل ما قُيد قبل بداية سجله في الدفترين */
+  const starts = all.filter(r => r.type === 'opening');
+  Array.from(new Set(starts.map(r => r.cur))).forEach(cur => {
+    const O = starts.filter(r => r.cur === cur), S = Math.max(...O.map(r => r.date)), rows = O.concat(all.filter(r => r.type !== 'opening' && r.cur === cur && r.date < S));
+    if (new Set(rows.map(r => r.side)).size < 2) return;
+    const even = Math.abs(total(rows)) <= TOL;
+    add(even ? 'ok' : 'diff', rows, even ? 'likely' : 'maybe', 'الرصيد الافتتاحي يقابل ' + (rows.length - O.length) + ' حركة قبل ' + R.fmtDay(S) + (even ? '، والمجموع صفر' : '، وبينهما فرق'), { kind: 'opening' });
+  });
+
   /* ب) العكس الصريح داخل الشركة: البيان يذكر رقم القيد الملغي، والمبلغ معاكس.
      نتركه إذا كان للقيد ولعكسه مقابلان مؤكدان في الشركة الأخرى: هي أيضاً قيدت الاثنين */
   // من الأحدث إلى الأقدم: قيد يلغي الإلغاء يُربط بالإلغاء أولاً، فيبقى القيد الأصلي قائماً

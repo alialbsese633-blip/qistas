@@ -73,7 +73,7 @@ function needs(st, cur) {
 function question(x, S) {
   if (x.r) return 'هل هي فعلاً لم تقيد في ' + S[1 - x.r.side] + '؟'; const g = x.g;
   if (g.kind === 'pool') return g.type === 'ok' ? 'المجموعان متساويان دون مطابقة كل سند. هل تعتمدها بالإجمالي؟' : 'هل هذا الفرق هو سبب اختلاف مصاريف شهر ' + g.month + '؟';
-  if (g.kind === 'settle') return 'هل هذا قيد تسوية لفروق الشهر؟'; if (g.type === 'diff') return g.rows.length === 2 ? 'هل هما عملية واحدة ومبلغ إحداهما خطأ؟' : 'هل هذه عملية واحدة وفيها فرق؟';
+  if (g.kind === 'opening') return 'هل هذا الفرق بين الرصيد الافتتاحي وما قبله صحيح؟'; if (g.kind === 'settle') return 'هل هذا قيد تسوية لفروق الشهر؟'; if (g.type === 'diff') return g.rows.length === 2 ? 'هل هما عملية واحدة ومبلغ إحداهما خطأ؟' : 'هل هذه عملية واحدة وفيها فرق؟';
   if (g.type === 'rev') return 'هل هذه القيود تلغي بعضها داخل ' + S[g.rows[0].side] + '؟'; return g.rows.length === 2 ? 'هل هاتان الحركتان عملية واحدة؟' : 'هل هذه الحركات عملية واحدة؟';
 }
 
@@ -90,7 +90,7 @@ function explain(x, S) {
 /* من أين جاء كل سطر في الخلاصة. المجموع هنا محسوب من الحركات نفسها */
 function lines(st, cur, S) {
   const L = st.links.filter(g => g.rows[0].cur === cur), o = s => st.open.filter(r => r.cur === cur && r.side === s), t = (k, f) => L.filter(g => g.type === k && (!f || f(g))), sum = X => X.reduce((s, x) => s + (x.rows ? total(x.rows) : x.net), 0), row = (k, text, items) => ({ k, text, items, sum: sum(items) });
-  const frac = t('ok', g => total(g.rows) !== 0), out = [row('red0', 'لم تقيد في ' + S[1], o(0)), row('red1', 'لم تقيد في ' + S[0], o(1)), row('diff', 'فروق مبالغ', t('diff')), row('pool', 'فرق المصاريف المجمعة', t('pool')), row('rev', 'قيود متقابلة داخل الشركة نفسها', t('rev', g => !g.old)), row('ok', 'كسور داخل الحركات المطابقة', frac)]; return { rows: out, gap: total(st.all.filter(r => r.cur === cur)), sum: out.reduce((s, x) => s + x.sum, 0) };
+  const frac = t('ok', g => total(g.rows) !== 0), out = [row('red0', 'لم تقيد في ' + S[1], o(0)), row('red1', 'لم تقيد في ' + S[0], o(1)), row('open', 'فرق الرصيد الافتتاحي', t('diff', g => g.kind === 'opening')), row('diff', 'فروق مبالغ', t('diff', g => g.kind !== 'opening')), row('pool', 'فرق المصاريف المجمعة', t('pool')), row('rev', 'قيود متقابلة داخل الشركة نفسها', t('rev', g => !g.old)), row('ok', 'كسور داخل الحركات المطابقة', frac)]; return { rows: out, gap: total(st.all.filter(r => r.cur === cur)), sum: out.reduce((s, x) => s + x.sum, 0) };
 }
 /* بحث واحد في الطرفين: مبلغ أو رقم أو أي كلمات من البيان */
 function finder(q) {

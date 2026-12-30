@@ -16,11 +16,13 @@ const JOB = {
   /* prev: آخر مطابقة معتمدة، فنبدأ بعدها. learn: ما أكده المستخدم سابقاً */
   match: ({ order, accounts, to, prev, learn }) => {
     const full = order.map(i => (accounts && accounts[i] ? InterRead.pickAccounts(files[i], accounts[i]) : files[i]).rows), upto = full.map(L => L.filter(r => r.date <= to)); if (!prev && (!upto[0].length || !upto[1].length)) throw new Error('لا توجد حركات في أحد الكشفين حتى هذا التاريخ');
+    // مع مطابقة معتمدة سابقة يكون الرصيد الافتتاحي محسوباً فيها
+    if (!prev) order.forEach((i, s) => InterRead.openingRows(files[i]).forEach(r => { if (r.date <= to) upto[s].unshift(r); }));
     words = learn || []; let got, k = null; if (prev) k = InterKeep.next(prev, full, to);
     const go = k ? k.free : upto, res = Inter.match(go[0], go[1], { keep: true, learn: words }); hint = res;
     if (k) { const j = InterKeep.join(k, res); got = j; const past = s => k.old.concat(k.hold).reduce((L, g) => L.concat(g.rows.filter(r => r.side === s)), []); raw = [0, 1].map(s => past(s).concat(k.free[s])); } else { got = res; raw = upto; }
     got.links.forEach((g, i) => { g.id = i + 1; }); const bad = Inter.check(got, raw[0], raw[1]); if (bad.length) throw new Error('المطابقة لم تجتز الفحص: ' + bad.slice(0, 3).join('، '));
-    pack = Object.assign(InterReview.pack(got), { to, from: raw[0].concat(raw[1]).reduce((m, r) => Math.min(m, r.date), Infinity), marks: prev ? prev.marks : [], alerts: k ? k.alerts : [], unseen: k ? k.unseen : 0, cut: full[0].length + full[1].length - upto[0].length - upto[1].length }); return pack;
+    pack = Object.assign(InterReview.pack(got), { to, from: raw[0].concat(raw[1]).reduce((m, r) => Math.min(m, r.date), Infinity), marks: prev ? prev.marks : [], alerts: k ? k.alerts : [], unseen: k ? k.unseen : 0, cut: full[0].concat(full[1]).filter(r => r.date > to).length }); return pack;
   },
   /* مسودة أو مطابقة محفوظة نفتحها من جديد */
   load: ({ saved, learn }) => { pack = saved; words = learn || []; hint = null; raw = [0, 1].map(s => pack.rows.filter(r => r.side === s)); return true; },

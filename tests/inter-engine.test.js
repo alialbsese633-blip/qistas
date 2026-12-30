@@ -125,4 +125,12 @@ const spend = (no, day, sums) => sums.map((v, i) => [String(no + i), day + i, v,
   const cut = run(a, b.slice(20)); is('حذف 20 حركة: المقابلات معلّقة', open(cut), a.slice(0, 20).map(x => 'أ' + x[0]).sort());
   const ch = run(a, b.map((x, i) => (i < 10 ? [x[0], x[1], x[2] + 37, x[3]] : x))); is('تغيير 10 مبالغ: تظهر كفروق مبالغ', [ch.links.filter(g => g.type === 'diff').length, open(ch).length], [10, 0]);
 }
+{ // الرصيد الافتتاحي يقابل ما قبل بداية سجله
+  const op = (rows, day, net) => { const r = mk(rows); r.unshift({ line: 0, id: '', type: 'opening', doc: 'رصيد افتتاحي', date: 20453 + day, net: net * 1000, memo: 'الرصيد الافتتاحي', cur: 'يمني', key: 'opening|' + day }); return r; };
+  const go = net => { const A = mk([['A1', 1, 70, 'سلفة قديمة'], ['A2', 2, 30, 'ايجار قديم'], ['A3', 20, 15, 'حوالة رقم 77001']]), B = op([['B1', 20, -15, 'حوالة رقم 77001']], 10, net), r = I.match(A, B); is('الثوابت', I.check(r, A, B), []); return r; };
+  const even = go(-100), g = even.links.find(x => x.kind === 'opening');
+  is('الافتتاحي مع حركتين قبله', [g.type, g.rows.map(r => r.doc).sort(), open(even)], ['ok', ['A1', 'A2', 'رصيد افتتاحي'], []]);
+  is('والفارق صفر', I.summary(even)['يمني'].gap, 0);
+  const off = go(-95), h = off.links.find(x => x.kind === 'opening'); is('فرقه يظهر وحده', [h.type, h.conf, h.sum], ['diff', 'maybe', 5000]);
+}
 console.log('نجح ' + ok + '، فشل ' + bad); process.exit(bad ? 1 : 0);

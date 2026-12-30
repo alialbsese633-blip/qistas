@@ -77,6 +77,17 @@ const D = 46100, say = f => f.problems.map(p => p.line + ':' + p.why);
   const g = R.read(X, book({ R: [...head, ['1/2/2026', 'JV1', '', '', null, 50, 1], ['Edit', 'Journal', 'x', 'مبلغ في سطر Edit', 9, null, 1]] }), { cur: 'SAR' });
   is('سطر Edit فيه مبلغ لا يُبتلع', [g.ok, g.problems.length], [false, 1]);
 }
+{ // الرصيد الافتتاحي من عمود الرصيد
+  const head = [['Date', 'Number', 'Payee', '', 'Increase', 'Decrease', 'Balance'], ['', 'Type', 'Account', 'Memo']];
+  const row = (d, n, inc, dec, bal) => [[d, n, '', '', inc, dec, bal], ['', 'Journal', 'x', n]];
+  const f = R.read(X, book({ R: [...head, ...row('1/2/2026', 'J1', null, 50, -1050), ...row('2/2/2026', 'J2', 70, null, -980)] }), { cur: 'SAR' });
+  is('الرصيد الافتتاحي = أول رصيد ناقص أول حركة', f.opening, { 'سعودي': -1000000 });
+  is('وسطره يحمل المبلغ والتاريخ', R.openingRows(f).map(r => [r.type, r.net, r.cr, r.date === f.from]), [['opening', -1000000, 1000000, true]]);
+  const other = { stats: { 'سعودي': { net: 980000, count: 1 } } };
+  is('الفارق من الرصيد لا من الحركات فقط', R.gaps(f, other)['سعودي'].gap, 0);
+  const cut = R.read(X, book({ R: [...head, ...row('1/2/2026', 'J1', null, 50, -1050), ...row('2/2/2026', 'J2', 70, null, -900)] }), { cur: 'SAR' });
+  is('رصيد لا يتسلسل لا يُعتمد ونقول ذلك', [cut.opening, cut.notes.some(t => /لا يتسلسل/.test(t))], [{}, true]);
+}
 { // مبلغ محوّل فقط، وأكثر من ورقة، وملف فارغ
   throws('المبلغ المحوّل وحده يُرفض', () => R.read(X, book({ S: [['Internal ID', 'Memo', 'Document Number', 'Date', 'Amount (Credit)', 'Amount (Debit)'], [1, 'a', 'J', D, 1, null]] })), /المحوّل/);
   const both = R.read(X, book({ S: [['Memo', 'Document Number', 'Date', 'Currency', 'Amount (Debit)', 'Amount (Credit)', 'Amount (Debit) (Foreign Currency)', 'Amount (Credit) (Foreign Currency)'], ['a', 'J', D, 'USD', 999, null, 5, null]] }));
