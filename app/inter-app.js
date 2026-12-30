@@ -5,7 +5,7 @@
 const X = window.CTX, R = window.InterRead, I = window.Inter, V = window.InterReview, app = document.getElementById('app'), acts = document.getElementById('acts'), sync = document.getElementById('sync'), $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const N = [X.a.name, X.b.name], num = n => '<span class="num' + (n < 0 ? ' neg' : '') + '">' + R.money(n) + '</span>', day = n => '<span class="num">' + R.fmtDay(n) + '</span>';
-const PAGE = 60, F = [{}, {}]; let step = 'files', err = '', sides = null, order = null, picked = [null, null], to = '', busy = '', st = null, sum = null, cut = 0;
+const PAGE = 60, F = [{ parts: [] }, { parts: [] }]; let nextPart = 1; let step = 'files', err = '', sides = null, order = null, picked = [null, null], to = '', busy = '', st = null, sum = null, cut = 0;
 let cur = '', tab = 'look', q = '', lim = PAGE, sel = new Set(), opened = new Set(), told = new Map(), alts = new Map(), who = '';
 /* kept: ما في القاعدة. ro: نعرض مطابقة معتمدة ولا نغيّرها. draft: رقم المسودة المحفوظة */
 const DB = window.InterStore; let kept = null, ro = null, draft = '', dirty = false, saving = null, slow = 0, bad = '';
@@ -75,17 +75,26 @@ function shelf() {
 /* ---------- 1. الملفان ---------- */
 /* نحفظ اختيار الأعمدة لكل شكل ملف: عناوين الأعمدة فقط، ولا شيء من الحركات */
 const KEEP = 'qistas-inter-cols', saved = () => { try { return JSON.parse(localStorage.getItem(KEEP)) || {}; } catch (e) { return {}; } };
-async function read(i, opt, buf) {
-  const f = F[i]; f.busy = true; f.err = ''; sides = null; err = ''; render();
+/* كل طرف قائمة ملفات. F[i].info هو الملفات مدمجة، ولا يوجد إلا إذا قُرئت كلها */
+async function read(i, p, opt, buf) {
+  p.busy = true; p.err = ''; F[i].info = null; F[i].err = ''; sides = null; err = ''; render();
   try {
-    f.opt = Object.assign({}, buf ? {} : f.opt, opt); f.info = await job('read', { slot: i, buf, opt: f.opt }, buf ? [buf] : []);
-    if (f.info.need === 'map' && !f.opt.map) { const m = saved()[f.info.sign]; if (m) { f.opt = Object.assign({}, f.opt, { map: m, sheet: f.info.sheet, row: f.info.row }); f.info = await job('read', { slot: i, opt: f.opt }); } }
-  } catch (e) { f.info = null; f.err = e.message; }
-  f.busy = false; if (F.every(x => x.info && x.info.ok)) await know(); render();
+    p.opt = Object.assign({}, buf ? {} : p.opt, opt); p.info = await job('read', { slot: i, part: p.id, buf, opt: p.opt }, buf ? [buf] : []);
+    if (p.info.need === 'map' && !p.opt.map) { const m = saved()[p.info.sign]; if (m) { p.opt = Object.assign({}, p.opt, { map: m, sheet: p.info.sheet, row: p.info.row }); p.info = await job('read', { slot: i, part: p.id, opt: p.opt }); } }
+  } catch (e) { p.info = null; p.err = e.message; }
+  p.busy = false; await combine(i);
+}
+async function combine(i) {
+  const f = F[i], L = f.parts; f.info = null; f.err = ''; sides = null; err = ''; f.name = L.map(p => p.name).join(' + ');
+  if (L.length && L.every(p => p.info && p.info.ok && !p.busy)) { try { f.info = await job('merge', { slot: i, list: L.map(p => ({ part: p.id, name: p.name })) }); } catch (e) { f.err = e.message; } }
+  if (F.every(x => x.info)) await know(); render();
 }
 async function take(i, files) {
-  const L = Array.from(files).slice(0, 2); if (!L.length) return;
-  for (const [n, file] of L.entries()) { const k = L.length === 2 ? n : i; F[k] = { name: file.name }; await read(k, {}, await file.arrayBuffer()); }
+  const L = Array.from(files), split = i === null && L.length === 2 && !F[0].parts.length && !F[1].parts.length, side = i === null ? (F[0].parts.length ? 1 : 0) : i;
+  for (const [n, file] of L.entries()) { const k = split ? n : side, p = { id: nextPart++, name: file.name, busy: true }; F[k].parts.push(p); await read(k, p, {}, await file.arrayBuffer()); }
+}
+function filesList() {
+  return F.some(f => f.parts.length) ? '<div class="files">' + F.map((f, i) => '<ul>' + (f.parts.length ? '<li><b>' + (i ? 'ملفات الكشف الثاني' : 'ملفات الكشف الأول') + '</b></li>' : '') + f.parts.map(p => '<li><span>' + esc(p.name) + (p.info && p.info.ok ? '<small>' + V.moves(p.info.count) + '، من ' + day(p.info.from) + ' إلى ' + day(p.info.to) + '</small>' : '') + '</span><button class="btn small" data-a="unfile" data-i="' + i + '" data-p="' + p.id + '" aria-label="احذف ' + esc(p.name) + '">حذف</button></li>').join('') + (f.parts.length ? '<li><button class="btn small" data-a="file" data-i="' + i + '">أضف ملفاً آخر لهذا الطرف</button></li>' : '') + '</ul>').join('') + '</div>' : '';
 }
 async function know() {
   const s = await job('sides', { companies: X.all }).catch(e => ({ ok: false, why: e.message })); picked = [null, null]; order = null; sides = s; to = R.iso(Math.max(F[0].info.to, F[1].info.to));
@@ -94,27 +103,28 @@ async function know() {
   if (order.includes(-1)) { const nm = c => (X.all.find(x => x.code === c) || { name: c }).name; err = 'هذان كشفا ' + nm(s.owners[0]) + ' و' + nm(s.owners[1]) + '، وهذه صفحة مطابقة ' + N[0] + ' مع ' + N[1] + '. ارفع الكشفين الصحيحين.'; sides = null; }
 }
 const PICK = [['date', 'التاريخ', 1], ['doc', 'رقم القيد', 1], ['memo', 'البيان', 1], ['dr', 'المدين'], ['cr', 'الدائن'], ['amt', 'أو المبلغ في عمود واحد'], ['cur', 'العملة'], ['acct', 'الحساب']];
-function fileNeeds(f, i) {
-  const x = f.info; if (!x || x.ok) return ''; const pick = (label, k, opts) => '<label>' + label + '<select data-pick="' + k + '" data-i="' + i + '"><option value="">اختر</option>' + opts + '</select></label>', op = (v, t, on) => '<option value="' + esc(v) + '"' + (on ? ' selected' : '') + '>' + esc(t) + '</option>';
+const fileNeeds = (f, i) => (f.err ? '<div class="err" role="alert">' + esc(f.err) + '</div>' : '') + f.parts.map(p => partNeeds(p, i)).join('');
+function partNeeds(f, i) {
+  if (f.err) return '<div class="err" role="alert"><b>' + esc(f.name) + '</b>\n' + esc(f.err) + '</div>'; const x = f.info; if (!x || x.ok) return ''; const pick = (label, k, opts) => '<label>' + label + '<select data-pick="' + k + '" data-i="' + i + '" data-p="' + f.id + '"><option value="">اختر</option>' + opts + '</select></label>', op = (v, t, on) => '<option value="' + esc(v) + '"' + (on ? ' selected' : '') + '>' + esc(t) + '</option>';
   if (x.need === 'sheet') return '<div class="ask"><h3>في الملف «' + esc(f.name) + '» أكثر من كشف. أي ورقة نقرأ؟</h3><div class="go">' + pick('الورقة', 'sheet', x.sheets.map(s => op(s, s)).join('')) + '</div></div>';
   if (x.need === 'cur') return '<div class="ask"><h3>الملف «' + esc(f.name) + '» ليس فيه عمود عملة. ما عملة هذا الكشف؟</h3><div class="go">' + pick('العملة', 'cur', R.CURRENCIES.map(c => op(c.name, c.name)).join('')) + '</div></div>';
-  if (x.need === 'map') return '<form class="ask" data-map="' + i + '"><h3>لم أعرف أعمدة الملف «' + esc(f.name) + '»</h3><p>حدد عمود كل خانة. سنتذكر اختيارك للملفات التي لها نفس العناوين.</p><div class="inner"><table><thead><tr>' + x.heads.map(h => '<th>' + esc(h || '-') + '</th>').join('') + '</tr></thead><tbody>' + x.sample.slice(0, 3).map(r => '<tr>' + r.map(c => '<td>' + esc(String(c).slice(0, 40)) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div><div class="go">' + PICK.map(p => '<label>' + p[1] + '<select name="' + p[0] + '"' + (p[2] ? ' required' : '') + '><option value="">' + (p[2] ? 'اختر' : 'لا يوجد') + '</option>' + x.heads.map((h, j) => op(j, h || 'عمود ' + (j + 1), x.guess[p[0]] === j)).join('') + '</select></label>').join('') + '<button class="btn main">قراءة الملف</button></div></form>';
+  if (x.need === 'map') return '<form class="ask" data-map="' + i + '" data-p="' + f.id + '"><h3>لم أعرف أعمدة الملف «' + esc(f.name) + '»</h3><p>حدد عمود كل خانة. سنتذكر اختيارك للملفات التي لها نفس العناوين.</p><div class="inner"><table><thead><tr>' + x.heads.map(h => '<th>' + esc(h || '-') + '</th>').join('') + '</tr></thead><tbody>' + x.sample.slice(0, 3).map(r => '<tr>' + r.map(c => '<td>' + esc(String(c).slice(0, 40)) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div><div class="go">' + PICK.map(p => '<label>' + p[1] + '<select name="' + p[0] + '"' + (p[2] ? ' required' : '') + '><option value="">' + (p[2] ? 'اختر' : 'لا يوجد') + '</option>' + x.heads.map((h, j) => op(j, h || 'عمود ' + (j + 1), x.guess[p[0]] === j)).join('') + '</select></label>').join('') + '<button class="btn main">قراءة الملف</button></div></form>';
   return '<div class="err" role="alert"><b>لم نقرأ «' + esc(f.name) + '» كاملاً، فلا يمكن المتابعة</b>' + x.problems.slice(0, 12).map(p => '\n' + (p.line ? 'السطر ' + p.line + ': ' : '') + esc(p.why)).join('') + (x.problems.length > 12 ? '\nو' + (x.problems.length - 12) + ' غيرها' : '') + '</div>';
 }
 function face(i) {
   const f = F[i], x = f.info, k = order && !order.includes(-1) ? order.indexOf(i) : i; // بعد القراءة نكتب صاحب الملف الفعلي، ولو رُفع الملفان معكوسين
-  return '<button class="face ' + (i ? 'bank' : 'book') + '" data-a="file" data-i="' + i + '"><b>' + (i ? 'الكشف الثاني' : 'الكشف الأول') + '</b><span>' + 'حساب جاري ' + esc(N[1 - k]) + ' من دفاتر ' + esc(N[k]) + '</span>' + (f.busy ? '<span class="got">جارٍ قراءة ' + esc(f.name) + '</span>' : f.err ? '<span class="got">' + esc(f.err) + '</span>' : x && x.ok ? '<span class="got">' + esc(f.name) + '<br>' + V.moves(x.count) + '، من ' + day(x.from) + ' إلى ' + day(x.to) + '</span>' : f.name ? '<span class="got">' + esc(f.name) + '</span>' : '') + '</button>';
+  return '<button class="face ' + (i ? 'bank' : 'book') + '" data-a="file" data-i="' + i + '"><b>' + (i ? 'الكشف الثاني' : 'الكشف الأول') + '</b><span>' + 'حساب جاري ' + esc(N[1 - k]) + ' من دفاتر ' + esc(N[k]) + '</span>' + (f.parts.some(p => p.busy) ? '<span class="got">جارٍ القراءة</span>' : x && x.ok ? '<span class="got">' + (f.parts.length > 1 ? f.parts.length + ' ملفات' : esc(f.name)) + '<br>' + V.moves(x.count) + '، من ' + day(x.from) + ' إلى ' + day(x.to) + '</span>' : f.name ? '<span class="got">' + esc(f.name) + '</span>' : '') + '</button>';
 }
 function confirmBox() {
-  if (!F.every(f => f.info && f.info.ok) || !sides) return ''; const O = order || [0, 1], g = R.gaps(F[O[0]].info, F[O[1]].info);
+  if (!F.every(f => f.info) || !sides) return ''; const O = order || [0, 1], g = R.gaps(F[O[0]].info, F[O[1]].info);
   const who = sides.ok ? '<p class="say">' + esc(sides.text) + '</p>' : order ? '<p class="say">الملف الأول دفاتر ' + esc(N[order.indexOf(0)]) + '، والملف الثاني دفاتر ' + esc(N[order.indexOf(1)]) + '.</p>' : sides.need === 'sides' ? '<p class="say">لم أعرف من اسم الحساب لأي شركة كل ملف. من أي دفاتر الملف الأول «' + esc(F[0].name) + '»؟</p>' : '';
   const pick = sides.ok ? '' : sides.need === 'sides' ? '<div class="chips">' + [X.a, X.b].map((c, k) => '<button data-a="own" data-k="' + k + '" aria-pressed="' + (!!order && order[k] === 0) + '">دفاتر ' + esc(c.name) + '</button>').join('') + '</div>' : '';
-  const acc = F.map((f, i) => { const L = Object.keys(f.info.accounts); return L.length < 2 ? '' : '<fieldset class="accs"><legend>الملف ' + (i ? 'الثاني' : 'الأول') + ' فيه أكثر من حساب. اختر ما يدخل في المطابقة:</legend>' + L.map((a, k) => '<label><input type="checkbox" data-acc="' + i + '" value="' + esc(a) + '"' + (!picked[i] || picked[i].includes(a) ? ' checked' : '') + '><span>' + esc(a || 'بدون اسم') + '<small>' + V.moves(f.info.accounts[a].count) + '، ' + Object.keys(f.info.accounts[a].cur).map(c => esc(c) + ' ' + num(f.info.accounts[a].cur[c].net)).join('، ') + '</small></span></label>').join('') + '</fieldset>'; }).join('');
+  const acc = F.map((f, i) => f.parts.map(p => { const L = Object.keys(p.info.accounts), on = picked[i] && picked[i][p.id]; return L.length < 2 ? '' : '<fieldset class="accs"><legend>الملف «' + esc(p.name) + '» فيه أكثر من حساب. اختر ما يدخل في المطابقة:</legend>' + L.map(a => '<label><input type="checkbox" data-acc="' + i + '" data-p="' + p.id + '" value="' + esc(a) + '"' + (!on || on.includes(a) ? ' checked' : '') + '><span>' + esc(a || 'بدون اسم') + '<small>' + V.moves(p.info.accounts[a].count) + '، ' + Object.keys(p.info.accounts[a].cur).map(c => esc(c) + ' ' + num(p.info.accounts[a].cur[c].net)).join('، ') + '</small></span></label>').join('') + '</fieldset>'; }).join('')).join('');
   const notes = F.map((f, i) => f.info.notes.map(t => '<li>الملف ' + (i ? 'الثاني' : 'الأول') + ': ' + esc(t) + '</li>').join('')).join('');
   return '<section class="confirm"><h3>تأكد قبل المطابقة</h3>' + who + pick + acc + (order ? '<div class="wrap"><table class="gaps"><thead><tr><th>العملة</th><th class="num">' + esc(N[0]) + '</th><th class="num">' + esc(N[1]) + '</th><th class="num">الفارق</th></tr></thead><tbody>' + Object.keys(g).map(c => '<tr><td><b>' + esc(c) + '</b></td><td class="num">' + num(g[c].a) + '<small>' + V.moves(g[c].na) + '</small></td><td class="num">' + num(g[c].b) + '<small>' + V.moves(g[c].nb) + '</small></td><td class="num"><b>' + num(g[c].gap) + '</b></td></tr>').join('') + '</tbody></table></div>' : '') + (kept.last ? '<p class="foot">الجدول من الملفين وحدهما. الفارق بعد المطابقة يشمل المعتمد السابق أيضاً.</p>' + F.map((f, i) => (f.info.from > lastCut() + 1 ? '<p class="foot"><b>الملف ' + (i ? 'الثاني' : 'الأول') + ' يبدأ من ' + day(f.info.from) + '، وآخر مطابقة كانت حتى ' + day(lastCut()) + '. تأكد أنه لا توجد حركات بينهما.</b></p>' : '')).join('') : '') + (notes ? '<ul class="hints">' + notes + '</ul>' : '') +
     '<div class="go"><label>المطابقة حتى تاريخ<input type="date" id="to" value="' + to + '" min="' + R.iso(kept.last ? lastCut() + 1 : Math.min(F[0].info.from, F[1].info.from)) + '"></label><button class="btn main" data-a="run"' + (order ? '' : ' disabled') + '>صحيح، ابدأ المطابقة</button><span class="hint">آخر حركة في الملف الأول ' + day(F[0].info.to) + '، وفي الثاني ' + day(F[1].info.to) + '. ' + (F[0].info.to !== F[1].info.to ? 'إذا كان أحد الكشفين مأخوذاً حتى تاريخ أقدم فاختر الأقدم، حتى لا تظهر حركات كأنها لم تقيد.' : '') + '</span></div></section>';
 }
-const fileScreen = () => '<div class="start"><h2>مطابقة ' + esc(N[0]) + ' مع ' + esc(N[1]) + '</h2><p class="lead">ارفع كشف الحساب الجاري من دفاتر كل شركة كما صدّرته من نتسويت. الملفان يُقرآن داخل جهازك، وتُحفظ المطابقة في قاعدة قسطاس الخاصة بك.</p>' + shelf() + '<div class="faces">' + face(0) + face(1) + '</div>' + (err ? '<div class="err" role="alert">' + esc(err) + '</div>' : '') + F.map(fileNeeds).join('') + confirmBox() + '</div>';
+const fileScreen = () => '<div class="start"><h2>مطابقة ' + esc(N[0]) + ' مع ' + esc(N[1]) + '</h2><p class="lead">ارفع كشف الحساب الجاري من دفاتر كل شركة كما صدّرته من نتسويت. إذا كان للشركة أكثر من حساب، ارفع كل ملفاتها في خانتها. الملفان يُقرآن داخل جهازك، وتُحفظ المطابقة في قاعدة قسطاس الخاصة بك.</p>' + shelf() + '<div class="faces">' + face(0) + face(1) + '</div>' + filesList() + (err ? '<div class="err" role="alert">' + esc(err) + '</div>' : '') + F.map(fileNeeds).join('') + confirmBox() + '</div>';
 
 async function run() {
   const t = $('#to').value, d = t && R.day(...t.split('-').map(Number)); if (!d) { toast('اختر تاريخ المطابقة'); return; } if (kept.last && d <= lastCut()) { toast('توجد مطابقة معتمدة حتى ' + R.fmtDay(lastCut()) + '. اختر تاريخاً بعدها'); return; } to = t; busy = 'جارٍ مطابقة الكشفين'; err = ''; render();
@@ -219,6 +229,7 @@ const target = t => (t.dataset.g ? st.links.find(g => g.id === +t.dataset.g) : s
 document.addEventListener('click', async e => {
   if (e.target.matches('[data-sel]')) return; const t = e.target.closest('[data-a]'); if (!t || busy) return; const a = t.dataset.a;
   if (a === 'file') { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = '.xls,.xlsx,.xlsm,.csv,.html,.htm'; i.onchange = () => take(+t.dataset.i, i.files); i.click(); return; }
+  if (a === 'unfile') { const k = +t.dataset.i; F[k].parts = F[k].parts.filter(p => p.id !== +t.dataset.p); picked = [null, null]; await combine(k); return; }
   if (a === 'own') { const k = +t.dataset.k; order = k ? [1, 0] : [0, 1]; keepTo(); render(); return; }
   if (a === 'run') { run(); return; }
   if (a === 'reload') { location.reload(); return; }
@@ -248,23 +259,23 @@ document.addEventListener('click', async e => {
     case 'clear': sel.clear(); part(); break;
     case 'undo': V.undo(st); touch(); refresh(); render(); toast('رجعنا خطوة واحدة'); break;
     case 'excel': excel(); break;
-    case 'again': if (!ro && !(await flush()) && !(await ask('ملفات أخرى', 'آخر قراراتك لم تُحفظ: ' + bad, 'اترك ولا تحفظها'))) break; if (!ro) kept.draft = { id: draft, after: lastKey(), pack: st.base, ops: st.ops }; { step = 'files'; st = null; ro = null; bad = ''; dirty = false; F[0] = {}; F[1] = {}; sides = order = null; err = ''; render(); } break;
+    case 'again': if (!ro && !(await flush()) && !(await ask('ملفات أخرى', 'آخر قراراتك لم تُحفظ: ' + bad, 'اترك ولا تحفظها'))) break; if (!ro) kept.draft = { id: draft, after: lastKey(), pack: st.base, ops: st.ops }; { step = 'files'; st = null; ro = null; bad = ''; dirty = false; F[0] = { parts: [] }; F[1] = { parts: [] }; sides = order = null; err = ''; render(); } break;
   }
 });
 const keepTo = () => { if ($('#to')) to = $('#to').value || to; };
 document.addEventListener('change', e => {
   const t = e.target; if (t.dataset.sel !== undefined) { const k = V.id(st.all[+t.dataset.sel]); if (t.checked) sel.add(k); else sel.delete(k); t.closest('tr').classList.toggle('on', t.checked); $('#dock').innerHTML = dock(); return; }
-  if (t.dataset.pick && t.value) { read(+t.dataset.i, { [t.dataset.pick]: t.value }); return; }
-  if (t.dataset.acc !== undefined) { const i = +t.dataset.acc, L = Array.from(document.querySelectorAll('[data-acc="' + i + '"]')).filter(b => b.checked).map(b => b.value); if (!L.length) { t.checked = true; toast('اختر حساباً واحداً على الأقل'); return; } picked[i] = L; }
+  if (t.dataset.pick && t.value) { read(+t.dataset.i, F[+t.dataset.i].parts.find(p => p.id === +t.dataset.p), { [t.dataset.pick]: t.value }); return; }
+  if (t.dataset.acc !== undefined) { const i = +t.dataset.acc, L = Array.from(document.querySelectorAll('[data-acc="' + i + '"][data-p="' + t.dataset.p + '"]')).filter(b => b.checked).map(b => b.value); if (!L.length) { t.checked = true; toast('اختر حساباً واحداً على الأقل'); return; } (picked[i] = picked[i] || {})[t.dataset.p] = L; }
 });
 document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('info')) { if (e.target.open) opened.add('info'); else opened.delete('info'); } }, true);
 let typing = 0; document.addEventListener('input', e => { if (e.target.id !== 'q') return; clearTimeout(typing); typing = setTimeout(() => { q = e.target.value.trim(); lim = PAGE; part(); }, 180); });
 document.addEventListener('submit', e => {
   const f = e.target.closest('[data-map]'); if (!f) return; e.preventDefault(); const i = +f.dataset.map, v = new FormData(f), m = {}; PICK.forEach(p => { if (v.get(p[0]) !== '') m[p[0]] = +v.get(p[0]); });
   if (m.amt === undefined ? m.dr === undefined || m.cr === undefined : m.dr !== undefined || m.cr !== undefined) { toast('حدد عمودي المدين والدائن، أو عمود المبلغ الواحد وحده'); return; }
-  const x = F[i].info; try { localStorage.setItem(KEEP, JSON.stringify(Object.assign(saved(), { [x.sign]: m }))); } catch (er) { /* المتصفح يمنع الحفظ: نكمل بدونه */ } read(i, { map: m, sheet: x.sheet, row: x.row }).then(() => { const o = F[1 - i], y = o.info; if (y && y.need === 'map' && y.sign === x.sign) return read(1 - i, { map: m, sheet: y.sheet, row: y.row }); }); // الملف الآخر له العناوين نفسها: لا نسأل مرتين
+  const p = F[i].parts.find(y => y.id === +f.dataset.p), x = p.info; try { localStorage.setItem(KEEP, JSON.stringify(Object.assign(saved(), { [x.sign]: m }))); } catch (er) { /* المتصفح يمنع الحفظ: نكمل بدونه */ } read(i, p, { map: m, sheet: x.sheet, row: x.row }).then(async () => { for (const [k, side] of F.entries()) for (const o of side.parts) { const y = o.info; if (y && y.need === 'map' && y.sign === x.sign) await read(k, o, { map: m, sheet: y.sheet, row: y.row }); } }); // الملفات الأخرى بالعناوين نفسها: لا نسأل مرتين
 });
-['dragover', 'dragleave', 'drop'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); const f = e.target.closest && e.target.closest('.face'); document.querySelectorAll('.face').forEach(x => x.classList.toggle('over', n === 'dragover' && x === f)); if (n === 'drop' && step === 'files' && !busy && e.dataTransfer.files.length) take(f ? +f.dataset.i : F[0].name ? 1 : 0, e.dataTransfer.files); }));
+['dragover', 'dragleave', 'drop'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); const f = e.target.closest && e.target.closest('.face'); document.querySelectorAll('.face').forEach(x => x.classList.toggle('over', n === 'dragover' && x === f)); if (n === 'drop' && step === 'files' && !busy && e.dataTransfer.files.length) take(f ? +f.dataset.i : null, e.dataTransfer.files); }));
 addEventListener('beforeunload', e => { if (dirty || saving) e.preventDefault(); });
 begin();
 })();

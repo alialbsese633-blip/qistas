@@ -56,3 +56,11 @@ body:has(.dock) .toast{bottom:110px}
   .mv tr.detail{display:block;padding:0}.mv tr.detail>td{display:block}.dock{gap:10px 18px;padding:10px 16px}.dock .push{margin:0;width:100%}.dock .wy{display:none}
   .confirm,.ask{padding:16px}.gaps th,.gaps td{padding:7px 8px;font-size:12.5px}
 }
+
+/* ملفات كل طرف */
+.files{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+.files ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.files li{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.files li span{overflow-wrap:anywhere}
+.files small{display:block;opacity:.75}
+@media (max-width:700px){.files{grid-template-columns:1fr}}

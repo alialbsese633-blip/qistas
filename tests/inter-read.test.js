@@ -88,6 +88,22 @@ const D = 46100, say = f => f.problems.map(p => p.line + ':' + p.why);
   const cut = R.read(X, book({ R: [...head, ...row('1/2/2026', 'J1', null, 50, -1050), ...row('2/2/2026', 'J2', 70, null, -900)] }), { cur: 'SAR' });
   is('رصيد لا يتسلسل لا يُعتمد ونقول ذلك', [cut.opening, cut.notes.some(t => /لا يتسلسل/.test(t))], [{}, true]);
 }
+{ // أكثر من ملف في الطرف الواحد
+  const head = name => [['Register: ' + name], ['Date', 'Number', 'Payee', '', 'Increase', 'Decrease', 'Balance'], ['', 'Type', 'Account', 'Memo']];
+  const row = (d, n, inc, dec, bal) => [[d, n, '', '', inc, dec, bal], ['', 'Journal', 'x', n]];
+  const f = (name, ...rows) => R.read(X, book({ R: [...head(name), ...rows.flat()] }), { cur: 'SAR' });
+  const a = f('جاري النخيل', row('1/2/2026', 'J1', 10, null, 10)), b = f('عهدة سالم', row('1/3/2026', 'J2', 5, null, 105));
+  const m = R.merge([{ name: 'أ', file: a }, { name: 'ب', file: b }]);
+  is('حسابان: الحركات والمجموع والرصيد الافتتاحي', [m.count, m.stats['سعودي'].net, m.opening, Object.keys(m.accounts).sort()], [2, 15000, { 'سعودي': 100000 }, ['جاري النخيل', 'عهدة سالم']]);
+  is('ترتيب الرفع لا يغيّر المفاتيح', R.merge([{ name: 'ب', file: b }, { name: 'أ', file: a }]).rows.map(r => r.key), m.rows.map(r => r.key));
+  is('سطر افتتاحي للحساب الذي له رصيد فقط', R.openingRows(m).map(r => [r.net, R.iso(r.date)]), [[100000, '2026-03-01']]);
+  throws('الملف نفسه مرتين يُرفض', () => R.merge([{ name: 'أ', file: a }, { name: 'ج', file: a }]), /مكررة/);
+  const later = f('جاري النخيل', row('1/4/2026', 'J3', 7, null, 17));
+  const y = R.merge([{ name: 'أ', file: a }, { name: 'د', file: later }]);
+  is('الحساب نفسه على فترتين: لا يُحسب الرصيد مرتين', [y.opening, y.stats['سعودي'].net, R.openingRows(y), y.notes.filter(n => /ناقصة/.test(n))], [{}, 17000, [], []]);
+  const gap = R.merge([{ name: 'أ', file: a }, { name: 'هـ', file: f('جاري النخيل', row('1/5/2026', 'J4', 1, null, 51)) }]);
+  is('فترتان بينهما نقص: ننبه', gap.notes.filter(n => /ناقصة/.test(n)).length, 1);
+}
 { // مبلغ محوّل فقط، وأكثر من ورقة، وملف فارغ
   throws('المبلغ المحوّل وحده يُرفض', () => R.read(X, book({ S: [['Internal ID', 'Memo', 'Document Number', 'Date', 'Amount (Credit)', 'Amount (Debit)'], [1, 'a', 'J', D, 1, null]] })), /المحوّل/);
   const both = R.read(X, book({ S: [['Memo', 'Document Number', 'Date', 'Currency', 'Amount (Debit)', 'Amount (Credit)', 'Amount (Debit) (Foreign Currency)', 'Amount (Credit) (Foreign Currency)'], ['a', 'J', D, 'USD', 999, null, 5, null]] }));

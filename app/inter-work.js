@@ -2,22 +2,26 @@
 'use strict';
 /* global importScripts, XLSX, ExcelJS, InterRead, Inter, InterReview, InterSheet, InterKeep */
 importScripts('inter-read.js', 'inter-engine.js', 'inter-review.js', 'inter-keep.js');
-const books = [null, null], files = [null, null]; let raw = null, hint = null, pack = null, words = [];
+const books = [{}, {}], parts = [{}, {}], files = [null, null]; // parts: كل ملف مقروء في طرفه، وfiles: ملفات الطرف مدمجة
+let keys = [[], []], names = [[], []]; let raw = null, hint = null, pack = null, words = [];
 const lib = (name, src) => { if (!self[name]) importScripts(src); };
-const lean = f => { const o = Object.assign({}, f); delete o.rows; return o; };
+const lean = f => { const o = Object.assign({}, f); delete o.rows; delete o.parts; return o; };
+/* accounts: لكل طرف { رقم الملف: الحسابات المختارة منه } */
+const sideFile = (s, accounts) => InterRead.merge(keys[s].map((k, n) => ({ name: names[s][n], file: accounts && accounts[s] && accounts[s][k] ? InterRead.pickAccounts(parts[s][k], accounts[s][k]) : parts[s][k] })));
 const JOB = {
-  read: ({ slot, buf, opt }) => {
+  read: ({ slot, part, buf, opt }) => {
     lib('XLSX', 'lib/xlsx-0.20.3.min.js');
-    if (buf) { files[slot] = null; try { books[slot] = XLSX.read(new Uint8Array(buf), { raw: true }); } catch (e) { throw new Error('تعذّر فتح الملف. تأكد أنه ملف إكسل صحيح'); } }
-    const f = InterRead.read(XLSX, books[slot], opt || {}); files[slot] = f.rows ? f : null; return lean(f);
+    if (buf) { delete parts[slot][part]; try { books[slot][part] = XLSX.read(new Uint8Array(buf), { raw: true }); } catch (e) { throw new Error('تعذّر فتح الملف. تأكد أنه ملف إكسل صحيح'); } }
+    const f = InterRead.read(XLSX, books[slot][part], opt || {}); if (f.rows) parts[slot][part] = f; else delete parts[slot][part]; return lean(f);
   },
+  merge: ({ slot, list }) => { keys[slot] = list.map(x => x.part); names[slot] = list.map(x => x.name); files[slot] = null; files[slot] = sideFile(slot); return lean(files[slot]); },
   sides: ({ companies }) => InterRead.sides(files[0], files[1], companies),
   /* order: أي ملف هو الطرف الأول. accounts: الحسابات المختارة لكل ملف. to: تاريخ المطابقة */
   /* prev: آخر مطابقة معتمدة، فنبدأ بعدها. learn: ما أكده المستخدم سابقاً */
   match: ({ order, accounts, to, prev, learn }) => {
-    const full = order.map(i => (accounts && accounts[i] ? InterRead.pickAccounts(files[i], accounts[i]) : files[i]).rows), upto = full.map(L => L.filter(r => r.date <= to)); if (!prev && (!upto[0].length || !upto[1].length)) throw new Error('لا توجد حركات في أحد الكشفين حتى هذا التاريخ');
+    const chosen = order.map(i => sideFile(i, accounts)), full = chosen.map(x => x.rows), upto = full.map(L => L.filter(r => r.date <= to)); if (!prev && (!upto[0].length || !upto[1].length)) throw new Error('لا توجد حركات في أحد الكشفين حتى هذا التاريخ');
     // مع مطابقة معتمدة سابقة يكون الرصيد الافتتاحي محسوباً فيها
-    if (!prev) order.forEach((i, s) => InterRead.openingRows(files[i]).forEach(r => { if (r.date <= to) upto[s].unshift(r); }));
+    if (!prev) chosen.forEach((x, s) => InterRead.openingRows(x).forEach(r => { if (r.date <= to) upto[s].unshift(r); }));
     words = learn || []; let got, k = null; if (prev) k = InterKeep.next(prev, full, to);
     const go = k ? k.free : upto, res = Inter.match(go[0], go[1], { keep: true, learn: words }); hint = res;
     if (k) { const j = InterKeep.join(k, res); got = j; const past = s => k.old.concat(k.hold).reduce((L, g) => L.concat(g.rows.filter(r => r.side === s)), []); raw = [0, 1].map(s => past(s).concat(k.free[s])); } else { got = res; raw = upto; }

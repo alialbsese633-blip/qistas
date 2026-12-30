@@ -197,7 +197,33 @@ function pickAccounts(file, names) {
 
 /* الرصيد الافتتاحي سطر كغيره، فيدخل في الفارق والخلاصة والتصدير من تلقاء نفسه */
 function openingRows(file) {
+  if (file.parts) { const seen = {}; return [].concat(...file.parts.map(openingRows)).map(r => { seen[r.key] = (seen[r.key] || 0) + 1; return seen[r.key] > 1 ? Object.assign(r, { key: r.key + '|' + seen[r.key] }) : r; }); }
   return Object.keys(file.opening || {}).map(c => { const net = file.opening[c]; return { line: 0, id: '', acct: '', doc: 'رصيد افتتاحي', date: file.from, type: 'opening', cur: c, memo: 'الرصيد الافتتاحي في السجل قبل ' + fmtDay(file.from), dr: Math.max(net, 0), cr: Math.max(-net, 0), net, key: 'opening|' + c + '|' + file.from }; });
+}
+
+/* الطرف قد يكون أكثر من ملف: حسابان جاريان للشركة نفسها، أو الحساب نفسه على فترتين. L: [{ name, file }] */
+function merge(L) {
+  if (L.length === 1) return L[0].file;
+  // ترتيب ثابت لا يتبع ترتيب الرفع، حتى تبقى مفاتيح الحركات المتشابهة كما هي في المرة القادمة
+  const acct = x => Object.keys(x.file.accounts).sort().join('|'), M = L.slice().sort((a, b) => (acct(a) < acct(b) ? -1 : acct(a) > acct(b) ? 1 : a.file.from - b.file.from));
+  const base = r => r.key.slice(0, r.key.lastIndexOf('#')), seen = {}, rows = [], stats = {}, accounts = {}, notes = [], opening = {}, parts = [], prev = {};
+  M.forEach(x => {
+    const a = acct(x), p = prev[a], file = Object.assign({}, x.file);
+    if (p) { // الحساب نفسه في ملفين: لا حركة مكررة، ورصيد افتتاحي واحد هو رصيد الأقدم
+      const had = new Set(p.file.rows.map(base)), twice = file.rows.filter(r => had.has(base(r))).length;
+      if (twice) fail('الملفان «' + p.name + '» و«' + x.name + '» فيهما ' + twice + ' حركة مكررة للحساب نفسه. ربما رفعت الملف مرتين أو كشفين متداخلين. احذف أحدهما');
+      Object.keys(file.opening || {}).forEach(c => { if (p.end[c] !== undefined && Math.abs(p.end[c] - file.opening[c]) > 5) notes.push('بين «' + p.name + '» و«' + x.name + '» حركات ناقصة: رصيد نهاية الأول لا يساوي رصيد بداية الثاني'); });
+      file.opening = {};
+    }
+    const end = Object.assign({}, p && p.end); Object.keys(x.file.stats).forEach(c => { end[c] = (p ? end[c] || 0 : (x.file.opening || {})[c] || 0) + x.file.stats[c].net; });
+    prev[a] = { name: x.name, file: p ? Object.assign({}, p.file, { rows: p.file.rows.concat(file.rows) }) : file, end };
+    parts.push(file);
+    file.rows.forEach(r => { const k = base(r); seen[k] = (seen[k] || 0) + 1; const y = Object.assign({}, r, { key: k + '#' + seen[k] }); rows.push(y); add(stats, y.cur, y); });
+    Object.keys(file.accounts).forEach(n => { const o = accounts[n] = accounts[n] || { count: 0, cur: {} }; o.count += file.accounts[n].count; Object.keys(file.accounts[n].cur).forEach(c => { const s = o.cur[c] = o.cur[c] || { count: 0, dr: 0, cr: 0, net: 0 }; for (const k in s) s[k] += file.accounts[n].cur[c][k]; }); });
+    Object.keys(file.opening || {}).forEach(c => { opening[c] = (opening[c] || 0) + file.opening[c]; });
+    x.file.notes.forEach(t => notes.push('«' + x.name + '»: ' + t));
+  });
+  return { ok: true, kind: 'multi', parts, rows, stats, accounts, notes, opening, count: rows.length, from: Math.min(...M.map(x => x.file.from)), to: Math.max(...M.map(x => x.file.to)) };
 }
 
 /* ---------- معرفة الطرفين ---------- */
@@ -208,7 +234,7 @@ function mentioned(acct, companies) {
   return companies.filter(c => [c.name, c.full].some(n => { const p = words(n || ''); return p.length && p.every(x => w.includes(x)); }));
 }
 function sides(a, b, companies) {
-  const partner = f => { const hit = Object.keys(f.accounts).map(n => mentioned(n, companies)); const codes = new Set([].concat(...hit).map(c => c.code)); return hit.length && hit.every(h => h.length === 1) && codes.size === 1 ? hit[0][0] : null; };
+  const partner = f => { const hit = Object.keys(f.accounts).map(n => mentioned(n, companies)).filter(h => !f.parts || h.length); const codes = new Set([].concat(...hit).map(c => c.code)); return hit.length && hit.every(h => h.length === 1) && codes.size === 1 ? hit[0][0] : null; };
   const pa = partner(a), pb = partner(b);
   if (pa && pb && pa.code === pb.code) return { ok: false, why: 'الملفان من دفاتر الشركة نفسها: كلاهما حساب جاري ' + pa.name + '. ارفع كشف كل شركة.' };
   if (!pa || !pb) return { ok: false, need: 'sides', guess: [pb, pa].map(c => c && c.code) };
@@ -218,6 +244,6 @@ function sides(a, b, companies) {
 /* الفارق لكل عملة: مجموع صافي الطرفين، والمفروض صفر. كل عملة مستقلة */
 function gaps(a, b) { const o = {}; [a, b].forEach((f, i) => Object.keys(f.stats).forEach(c => { const g = o[c] = o[c] || { a: 0, b: 0, na: 0, nb: 0, gap: 0 }; g[i ? 'b' : 'a'] = f.stats[c].net + ((f.opening || {})[c] || 0); g[i ? 'nb' : 'na'] = f.stats[c].count; g.gap = g.a + g.b; })); return o; }
 
-const api = { detect, read, openingRows, pickAccounts, sides, gaps, currency, CURRENCIES, amount, date, norm, plain, iso, fmtDay, day, money };
+const api = { merge, detect, read, openingRows, pickAccounts, sides, gaps, currency, CURRENCIES, amount, date, norm, plain, iso, fmtDay, day, money };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.InterRead = api;
 })(typeof self !== 'undefined' ? self : this);
