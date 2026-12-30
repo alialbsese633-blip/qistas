@@ -156,6 +156,15 @@ function stateOf(x) {
 }
 const tag = x => { const s = stateOf(x); return '<span class="st ' + s[0] + '">' + esc(s[1]) + '</span>'; }, at = r => st.all.indexOf(r);
 const fresh = L => L.filter(x => !x.old), inCur = L => L.filter(x => (x.rows ? x.rows[0] : x).cur === cur), size = g => Math.max(...[0].concat(g.rows.map(r => Math.abs(r.net))));
+/* خلاصة العملة المعروضة: الحكم أولاً، ثم عدد الأسطر في كل حالة. المحتمل والمعلق يمنعان كلمة «متطابقان» */
+function verdict() {
+  const s = sum[cur]; if (!s) return ''; const n = { ok: 0, maybe: 0, net: 0, bal: 0, open: 0 };
+  fresh(inCur(st.all)).forEach(r => { const g = r.link; n[!g ? 'open' : g.kind === 'balance' ? 'bal' : g.conf === 'maybe' && !g.done ? 'maybe' : g.type === 'ok' ? 'ok' : 'net']++; });
+  const off = Number(s.gap) !== 0, wait = !off && (n.open || n.maybe), k = off ? 'off' : wait ? 'wait' : 'even';
+  const head = off ? 'يوجد فرق ' + num(s.gap) : wait ? 'الفارق صفر، وباقي حركات تحتاج نظرك' : 'الحسابان متطابقان';
+  const tile = (c, t, label) => '<button class="' + c + '-k" data-a="tab" data-t="' + t + '"><b class="num">' + n[c].toLocaleString('en-US') + '</b>' + label + '</button>';
+  return '<section class="verdict ' + k + '"><i aria-hidden="true">' + (off ? '!' : wait ? '؟' : '✓') + '</i><h2>' + head + '</h2><p>' + esc(cur) + '</p></section><div class="kpis">' + tile('ok', 'all', 'سطر مطابق') + tile('maybe', 'look', 'محتمل، تأكد منه') + tile('net', 'all', 'فروق ومتقابلة') + tile('bal', 'all', 'مغلق بالرصيد') + tile('open', 'red', 'لم تقيد') + '</div>';
+}
 function cards() {
   return '<div class="curs" role="group" aria-label="العملات">' + Object.keys(sum).map(c => { const s = sum[c]; return '<button data-a="cur" data-c="' + esc(c) + '" aria-pressed="' + (c === cur) + '"><span class="nm">' + esc(c) + '</span><b>' + num(s.gap) + '</b><span class="stt ' + (s.state === 'غير مطابق' ? 'no' : 'ok') + '">' + esc(s.state) + '</span><small>لم تقيد: ' + s.red + '<br>الفروق: ' + s.gaps + '<br>تحتاج نظرك: ' + s.ask + '</small></button>'; }).join('') + '</div>';
 }
@@ -209,7 +218,7 @@ function dock() {
 }
 function resultScreen() {
   const h = ro && (kept.list.find(x => x.k === ro) || {}), mark = st.base.marks.filter(m => m.cut < st.base.to).slice(-1)[0], held = mark ? st.all.filter(r => !r.old && r.date <= mark.cut).length : 0;
-  return '<p class="unsaved" id="unsaved"' + (bad ? '' : ' hidden') + '><span>' + esc(bad) + '</span> <button class="btn small" data-a="save">أعد الحفظ</button></p><p class="foot">' + (ro ? '<b>مطابقة معتمدة حتى ' + day(st.base.to) + '</b>، اعتمدها ' + esc(h.by) + ' في ' + esc(h.at) + '.' : 'المطابقة حتى ' + day(st.base.to) + '.' + (mark ? ' تمت المطابقة قبلها حتى ' + day(mark.cut) + '، ومعنا منها ' + V.moves(held) + ' لم تُحل.' : '')) + (st.base.unseen && !ro ? ' ' + V.moves(st.base.unseen) + ' معتمدة أقدم من بداية الكشفين، فلم نفحص هل تغيّرت.' : '') + (cut && !ro ? ' خارج المطابقة: ' + V.moves(cut) + ' بعد هذا التاريخ.' : '') + (st.halted ? ' بعض المجموعات كبيرة جداً ولم تُفحص كل احتمالاتها.' : '') + '</p>' + cards() + '<div class="tools find"><input type="search" id="q" placeholder="ابحث بمبلغ أو رقم قيد أو أي كلمة، ' + (FREE ? 'في الطرفين معاً' : 'في الشركتين معاً') + '" value="' + esc(q) + '" aria-label="بحث">' + (ro ? '' : '<button class="btn" data-a="undo"' + (st.ops.length ? '' : ' disabled') + '>تراجع عن آخر خطوة</button>') + '</div><div id="tabs">' + tabs() + '</div><div class="pane" id="pane">' + body() + '</div><div id="dock">' + dock() + '</div>';
+  return '<p class="unsaved" id="unsaved"' + (bad ? '' : ' hidden') + '><span>' + esc(bad) + '</span> <button class="btn small" data-a="save">أعد الحفظ</button></p><p class="foot">' + (ro ? '<b>مطابقة معتمدة حتى ' + day(st.base.to) + '</b>، اعتمدها ' + esc(h.by) + ' في ' + esc(h.at) + '.' : 'المطابقة حتى ' + day(st.base.to) + '.' + (mark ? ' تمت المطابقة قبلها حتى ' + day(mark.cut) + '، ومعنا منها ' + V.moves(held) + ' لم تُحل.' : '')) + (st.base.unseen && !ro ? ' ' + V.moves(st.base.unseen) + ' معتمدة أقدم من بداية الكشفين، فلم نفحص هل تغيّرت.' : '') + (cut && !ro ? ' خارج المطابقة: ' + V.moves(cut) + ' بعد هذا التاريخ.' : '') + (st.halted ? ' بعض المجموعات كبيرة جداً ولم تُفحص كل احتمالاتها.' : '') + '</p>' + cards() + '<div id="verdict">' + verdict() + '</div><div class="tools find"><input type="search" id="q" placeholder="ابحث بمبلغ أو رقم قيد أو أي كلمة، ' + (FREE ? 'في الطرفين معاً' : 'في الشركتين معاً') + '" value="' + esc(q) + '" aria-label="بحث">' + (ro ? '' : '<button class="btn" data-a="undo"' + (st.ops.length ? '' : ' disabled') + '>تراجع عن آخر خطوة</button>') + '</div><div id="tabs">' + tabs() + '</div><div class="pane" id="pane">' + body() + '</div><div id="dock">' + dock() + '</div>';
 }
 function render() {
   document.body.classList.toggle('busy', !!busy);

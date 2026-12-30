@@ -2,7 +2,7 @@
    يأخذ أرقامه من InterSheet.model نفسه، حتى لا يختلف عن التقرير المفصل */
 (function (root) {
 'use strict';
-const FILL = { red: 'FFFFC7CE', diff: 'FFFFEB9C', pool: 'FFBDD7EE', good: 'FFC6EFCE', head: 'FFD9E1F2' };
+const FILL = { red: 'FFFFC7CE', diff: 'FFFFEB9C', pool: 'FFBDD7EE', good: 'FFC6EFCE', head: 'FF1D3B69' };
 const v = x => x / 1000, p2 = n => String(n).padStart(2, '0');
 const parts = d => { const x = new Date(d * 864e5); return [x.getUTCDate(), x.getUTCMonth() + 1, x.getUTCFullYear()]; };
 const clean = s => String(s || '').replace(/[\\/:*?"<>|[\]\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -44,7 +44,7 @@ function items(m, all, to) {
 async function make(ExcelJS, opt) {
   const M = opt.models, S = M[0].S, W = new ExcelJS.Workbook(), d = parts(opt.to), date = d.join('/');
   const edge = { style: 'thin', color: { argb: 'FF999999' } }, BOX = { left: edge, right: edge, top: edge, bottom: edge };
-  const put = (s, ref, value, o) => { const c = s.getCell(ref); o = o || {}; if (value !== null && value !== '' && value !== undefined) c.value = value; c.font = { name: 'Arial', size: o.size || 12, bold: !!o.bold }; if (o.fill) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: o.fill } }; if (o.fmt) c.numFmt = o.fmt; c.alignment = { vertical: 'middle', wrapText: !!o.wrap, horizontal: o.center ? 'center' : 'right', readingOrder: 'rtl' }; if (o.box) c.border = BOX; return c; };
+  const put = (s, ref, value, o) => { const c = s.getCell(ref); o = o || {}; if (value !== null && value !== '' && value !== undefined) c.value = value; c.font = { name: 'Arial', size: o.size || 12, bold: !!o.bold }; if (o.fill === FILL.head) c.font.color = { argb: 'FFFFFFFF' }; if (o.fill) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: o.fill } }; if (o.fmt) c.numFmt = o.fmt; c.alignment = { vertical: 'middle', wrapText: !!o.wrap, horizontal: o.center ? 'center' : 'right', readingOrder: 'rtl' }; if (o.box) c.border = BOX; return c; };
   const sheet = (name, widths) => { const s = W.addWorksheet(name, { views: [{ rightToLeft: true }] }); widths.forEach((w, i) => { s.getColumn(i + 1).width = w; }); s.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }; return s; };
   const NUM = '#,##0.00#', SIGNED = '#,##0.00#;[Red]-#,##0.00#;0';
   const front = sheet('الخلاصة', [22, 20, 34, 30]);

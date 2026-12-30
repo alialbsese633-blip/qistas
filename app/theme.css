@@ -1,0 +1,86 @@
+/* المظهر الموحد: يُحمّل بعد بقية ملفات التنسيق، ويغيّر الشكل وحده */
+:root{--teal:#067a5d;--teal-deep:#055f49;--radius:12px;--soft:0 1px 3px rgba(19,33,58,.07)}
+
+/* الشريط العلوي */
+.top{background:var(--bank);border-bottom:0;color:#fff;padding:12px 28px}
+.top .brand,.top .brand b{color:#fff}
+.top .brand img{background:#fff;border-radius:10px;padding:5px;height:44px;width:44px}
+.top>img{background:#fff;border-radius:10px;padding:4px}
+.top p,.top .sync{color:#cfdaec}.top .sync.good{color:#8ee6cb}.top .sync.bad,.top #sync.miss{color:#ffd59a}
+.top .btn{background:transparent;color:#fff;border-color:rgba(255,255,255,.38)}
+.top .btn:hover{background:rgba(255,255,255,.12);border-color:#fff}
+.top .btn.main{background:var(--teal);border-color:var(--teal);color:#fff}
+.top .btn.main:hover{background:var(--teal-deep)}
+.top a:focus-visible,.top .btn:focus-visible{outline-color:#8ee6cb}
+
+/* الأزرار والحقول */
+.btn{border-radius:9px;padding:8px 18px;font-weight:600}
+.btn.small{padding:3px 11px;font-weight:500}
+.go .btn.main,.dock .btn:not(.ghost){background:var(--teal);border-color:var(--teal);color:#fff}
+.go .btn.main:hover,.dock .btn:not(.ghost):hover{background:var(--teal-deep)}
+.go input,.tools input[type=search],.tools select,.f input,.f select,.ask select,.range input,.follow input,.follow select{border-radius:9px}
+
+/* البطاقات */
+.wrap,.why,.pair,.shelf,.ask,.confirm,.empty,.digest,.curs,.source,.inner,.bridge{border-radius:var(--radius);box-shadow:var(--soft)}
+.why,.curs,.bridge{overflow:hidden}
+.firm,.acct{border-radius:var(--radius);box-shadow:var(--soft)}
+a.firm:hover,a.acct:hover{border-color:var(--teal);box-shadow:0 6px 18px rgba(19,33,58,.1)}
+.err{border-radius:9px}.alerts li,.unsaved{border-radius:9px}
+
+/* الجداول: رأس كحلي ثابت */
+.wrap th,.inner th{background:var(--bank);color:#fff;font-weight:600;border-bottom:0;padding-block:11px}
+.inner th{padding-block:8px}
+tbody tr:nth-child(even):not(.sum):not(.sec):not(.detail) td{background:#f8fafc}
+.mv tr.on td{background:var(--bank-tint)}
+tr.click:hover td{background:#eef3fa}
+.st,.tag{border-radius:6px;font-weight:600}
+.st{padding:2px 11px}
+
+/* التبويبات */
+nav.tabs{border-bottom-color:var(--line);border-bottom-width:1px;gap:2px}
+.tabs button{border-bottom:3px solid transparent;border-radius:9px 9px 0 0}
+.tabs button[aria-selected=true]{background:var(--paper);color:var(--bank);border-bottom-color:var(--teal);font-weight:700}
+
+/* خانتا رفع الملفين */
+.faces{filter:none;gap:20px}
+.face,.face.book,.face.bank{clip-path:none;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--soft);padding:0 0 20px;min-height:250px;justify-content:flex-start;align-items:center;text-align:center;gap:8px;overflow:hidden}
+.face b{align-self:stretch;background:var(--bank);color:#fff;padding:12px 20px;font-size:17px;text-align:start}
+.face>span:not(.got){order:1;color:var(--mute);padding-inline:20px}
+.face>b+span::before{content:"";display:block;width:54px;height:44px;margin:12px auto 8px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20' fill='none' stroke='%231d3b69' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 16H6a4.5 4.5 0 0 1-.5-9 6.5 6.5 0 0 1 12.6 1.2A4 4 0 0 1 17 16h-1M12 18V9m-3.5 3.5L12 9l3.5 3.5'/%3E%3C/svg%3E") center/contain no-repeat}
+.face>.got{order:2;max-width:none;align-self:stretch;margin:6px 18px 0;padding:10px 14px;border:1px solid #bfe3d6;border-radius:9px;background:var(--book-tint);color:var(--book-ink);opacity:1}
+.face:hover,.face.over{filter:none;border-color:var(--teal);background:#f6fbf9}
+.face:focus-visible{outline:3px solid var(--book);outline-offset:2px}
+
+/* خلاصة النتيجة */
+.verdict{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:18px 24px;border-radius:var(--radius);border:1px solid;margin-bottom:12px}
+.verdict h2{font-size:25px;font-weight:700;line-height:1.5}.verdict p{margin-inline-start:auto;font-weight:600}
+.verdict i{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#fff;font-style:normal;font-size:22px;font-weight:700}
+.verdict.even{background:var(--book-tint);border-color:#bfe3d6}.verdict.even i{background:var(--teal)}
+.verdict.wait{background:var(--warn-tint);border-color:#eed3ae}.verdict.wait i{background:var(--warn)}
+.verdict.off{background:var(--bad-tint);border-color:#eec4c0}.verdict.off i{background:var(--bad)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+.kpis button{border:1px solid;border-radius:var(--radius);padding:12px 16px;text-align:center;font-weight:600;line-height:1.5}
+.kpis b{display:block;font-size:28px;font-weight:700}.kpis small{display:block;font-weight:500;color:var(--mute)}
+.kpis button:hover{box-shadow:0 6px 16px rgba(19,33,58,.12)}
+.kpis .ok-k{background:var(--book-tint);border-color:#bfe3d6;color:var(--book-ink)}
+.kpis .maybe-k{background:var(--warn-tint);border-color:#eed3ae;color:var(--warn)}
+.kpis .net-k{background:#eef1f5;border-color:var(--line);color:#3b4a63}
+.kpis .bal-k{background:var(--bank-tint);border-color:#c3d0e6;color:var(--bank)}
+.kpis .open-k{background:var(--bad-tint);border-color:#eec4c0;color:var(--bad)}
+
+/* عملة واحدة: الخلاصة تكفي عن بطاقة العملة */
+.curs:not(:has(button+button)){display:none}
+
+/* شاشة الدخول */
+body.out{background:var(--ground)}
+.gate form{border:1px solid var(--line);border-radius:16px;border-top:6px solid var(--bank);box-shadow:0 18px 50px rgba(19,33,58,.12)}
+.gate .logo{flex-direction:column;gap:6px;text-align:center;border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:8px}
+.gate .logo img{width:92px;height:92px}
+.gate .logo b{color:var(--bank)}
+
+@media (max-width:700px){.verdict h2{font-size:20px}.verdict p{margin-inline-start:0}.kpis{grid-template-columns:1fr 1fr}.kpis .open-k{grid-column:1/-1}.top{padding:10px 16px}.face,.face.book,.face.bank{min-height:200px}}
+@media print{
+  .top{background:#fff;color:#111}.top .brand,.top .brand b,.top p,.top h1{color:#111}
+  .kpis{display:none}.wrap th,.inner th{background:#e9edf1;color:#111}
+  .wrap,.why,.pair,.bridge,.verdict{box-shadow:none}
+}
