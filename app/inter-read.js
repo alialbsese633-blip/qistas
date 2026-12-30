@@ -144,7 +144,9 @@ function readRegister(src) {
   for (let i = row + 2; i < g.rows; i++) {
     const d = date(g.at(i, m.date), order), full = rowText(g, i);
     if (!full) { blank++; last = false; continue; }
-    if (d === null && last) { rows[rows.length - 1].type = text(g.at(i, sub.type)); rows[rows.length - 1].memo = text(g.at(i, sub.memo)); last = false; continue; }
+    // بعض تصديرات نتسويت تكتب Edit في خانة التاريخ من السطر الثاني
+    const edit = /^edit$/i.test(text(g.at(i, m.date))) && val(g.at(i, m.inc)) === null && val(g.at(i, m.dec)) === null;
+    if ((d === null || edit) && last) { rows[rows.length - 1].type = text(g.at(i, sub.type)); rows[rows.length - 1].memo = text(g.at(i, sub.memo)); last = false; continue; }
     const inc = amount(g.at(i, m.inc)), dec = amount(g.at(i, m.dec));
     if (d === null || Number.isNaN(d) || Number.isNaN(inc) || Number.isNaN(dec)) { bad.push({ line: i + 1, why: d === null || Number.isNaN(d) ? 'تاريخ غير مفهوم' : 'مبلغ غير مفهوم', text: full.slice(0, 120) }); last = false; continue; }
     rows.push({ line: i + 1, id: '', acct, doc: text(g.at(i, m.doc)), date: d, type: '', curRaw: '', memo: '', dr: inc || 0, cr: dec || 0 }); last = true;

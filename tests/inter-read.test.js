@@ -69,6 +69,14 @@ const D = 46100, say = f => f.problems.map(p => p.line + ':' + p.why);
   const f = R.read(X, book({ R: [['شركة'], ['Register: 100 جاري النخيل'], [], ['Date', 'Number', 'Payee', 'Decrease', 'Increase', 'Balance'], ['', 'Type', 'Account', 'Memo'], ['1/2/2026', 'JV1', '', 50, null, 1], ['', 'Journal', 'x', 'بيان أول'], ['2/2/2026', 'JV2', '', null, 70, 1], ['', 'Journal', 'x', 'بيان ثان']] }), { cur: 'SAR' });
   is('سجل نتسويت', [f.ok, f.kind, f.rows.map(r => [r.net, r.memo, r.cur, r.acct])], [true, 'register', [[-50000, 'بيان أول', 'سعودي', '100 جاري النخيل'], [70000, 'بيان ثان', 'سعودي', '100 جاري النخيل']]]);
 }
+{ // تصدير Register الذي يكتب Edit مكان تاريخ السطر الثاني
+  // نفس ترتيب أعمدة التصدير: البيان في عمود بلا عنوان قبل المبالغ
+  const head = [['Date', 'Number', 'Payee', '', 'Increase', 'Decrease', 'Balance'], ['', 'Type', 'Account', 'Memo']];
+  const f = R.read(X, book({ R: [...head, ['1/2/2026', 'JV1', '', '', null, 50, 1], ['Edit', 'Journal', 'x', 'بيان أول'], ['2/2/2026', 'JV2', '', '', 70, null, 1], ['', 'Journal', 'x', 'بيان ثان']] }), { cur: 'SAR' });
+  is('سطر Edit هو السطر الثاني لا تاريخ خاطئ', [f.ok, f.count, f.rows.map(r => r.memo), f.rows.map(r => r.net)], [true, 2, ['بيان أول', 'بيان ثان'], [-50000, 70000]]);
+  const g = R.read(X, book({ R: [...head, ['1/2/2026', 'JV1', '', '', null, 50, 1], ['Edit', 'Journal', 'x', 'مبلغ في سطر Edit', 9, null, 1]] }), { cur: 'SAR' });
+  is('سطر Edit فيه مبلغ لا يُبتلع', [g.ok, g.problems.length], [false, 1]);
+}
 { // مبلغ محوّل فقط، وأكثر من ورقة، وملف فارغ
   throws('المبلغ المحوّل وحده يُرفض', () => R.read(X, book({ S: [['Internal ID', 'Memo', 'Document Number', 'Date', 'Amount (Credit)', 'Amount (Debit)'], [1, 'a', 'J', D, 1, null]] })), /المحوّل/);
   const both = R.read(X, book({ S: [['Memo', 'Document Number', 'Date', 'Currency', 'Amount (Debit)', 'Amount (Credit)', 'Amount (Debit) (Foreign Currency)', 'Amount (Credit) (Foreign Currency)'], ['a', 'J', D, 'USD', 999, null, 5, null]] }));
