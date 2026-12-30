@@ -26,7 +26,7 @@ const CURRENCIES = [
 function currency(v) { const n = norm(v); return CURRENCIES.find(c => c.alias.includes(n)) || { code: plain(v), name: plain(v), dec: 2, unknown: true }; }
 
 /* ---------- الخلايا ---------- */
-const val = c => (c && c.v != null && c.v !== '' ? c.v : null);
+const val = c => (c && c.t !== 'z' && c.v != null && c.v !== '' ? c.v : null); // z: معادلة بلا قيمة محفوظة
 const text = c => plain(val(c));
 /* يرجع null للخلية الفارغة، وNaN لخلية فيها شيء لا يُفهم كمبلغ: الأولى صفر والثانية مشكلة */
 function amount(c) {
@@ -134,6 +134,24 @@ function readTable(src) {
   return { rows, bad, totals, blank, order, lines: g.rows - src.row - 1 };
 }
 function rowText(g, i) { const a = []; for (let j = 0; j < g.cols; j++) { const t = text(g.at(i, j)); if (t) a.push(t); } return a.join(' | '); }
+/* ورقة واحدة قد تجمع أكثر من سجل تحت بعض، كما في ملف المطابقة المجمّع.
+   يرجع سطر العناوين التالي إذا كان السطر i أول عنوان سجل جديد: ما بينهما نص في العمود الأول وحده */
+function nextRegister(g, i, m) {
+  for (let h = i; h < Math.min(g.rows, i + 9); h++) {
+    if (['date', 'doc', 'inc', 'dec', 'bal'].every(k => REG[k].test(norm(val(g.at(h, m[k])))))) return h > i ? h : -1;
+    for (let j = 0; j < g.cols; j++) if (j !== m.date && text(g.at(h, j))) return -1;
+  }
+  return -1;
+}
+/* بداية قسم الخلاصة المكتوب تحت السجلات */
+const SUMMARY = /^(المطابقه بين |دليل الالوان|اولا ?:? ?الارصده)/;
+/* خانة الرصيد معادلة بلا قيمة محفوظة: «رصيد السطر السابق + الإيداع - المدفوع». نقبلها بهذا الشكل وحده */
+function chained(c, line, prev) {
+  const f = c && (c.t === 'z' || c.v === undefined) && typeof c.f === 'string' && c.f.replace(/[$ ]/g, '').match(/^(-?\d+(?:\.\d+)?|[A-Z]+(\d+))\+[A-Z]+(\d+)-[A-Z]+(\d+)$/);
+  if (!f || +f[3] !== line || +f[4] !== line) return null;
+  if (f[2] === undefined) return prev === null ? { open: Math.round(Number(f[1]) * 1000) } : null;
+  return +f[2] === prev ? {} : null;
+}
 /* سجل نتسويت Register: كل حركة سطران، والثاني فيه النوع والبيان */
 function readRegister(src) {
   const { g, map: m, row } = src, rows = [], bad = [], sub = {}; let blank = 0, acct = '';
@@ -143,21 +161,38 @@ function readRegister(src) {
   if (sub.type === undefined || sub.memo === undefined) fail('سجل نتسويت لا يحتوي سطر «Type / Account / Memo». صدّر السجل من Register مباشرة دون تعديل.');
   const order = dateOrder(g, row + 2, m.date); let last = false;
   // الرصيد الافتتاحي = رصيد أول حركة ناقص صافيها. لا نعتمده إلا إذا تسلسل عمود الرصيد في كل الحركات
-  let open = null, run = null, chain = true;
+  let open = null, run = null, chain = true, prevLine = null, total = 0, sections = 1, tail = 0;
+  const close = () => { if (open !== null) total += open; open = null; run = null; prevLine = null; };
   for (let i = row + 2; i < g.rows; i++) {
     const d = date(g.at(i, m.date), order), full = rowText(g, i);
     if (!full) { blank++; last = false; continue; }
+    if (d === null || Number.isNaN(d)) {
+      const h = nextRegister(g, i, m);
+      if (h > 0) {
+        for (let k = i; k < h; k++) { const t = text(g.at(k, m.date)); if (/register/i.test(t)) acct = t.replace(/register\s*:?/i, '').trim(); }
+        close(); sections++; last = false; i = h + 1; continue;
+      }
+      // قسم الخلاصة: لا نتوقف عنده إلا إذا لم يبقَ بعده أي سطر له تاريخ ومبلغ
+      if (SUMMARY.test(norm(val(g.at(i, m.date))))) {
+        let more = false; for (let k = i + 1; k < g.rows && !more; k++) { const x = date(g.at(k, m.date), order); more = x !== null && !Number.isNaN(x) && (val(g.at(k, m.inc)) !== null || val(g.at(k, m.dec)) !== null); }
+        if (!more) { tail = i + 1; break; }
+      }
+    }
     // بعض تصديرات نتسويت تكتب Edit في خانة التاريخ من السطر الثاني
     const edit = /^edit$/i.test(text(g.at(i, m.date))) && val(g.at(i, m.inc)) === null && val(g.at(i, m.dec)) === null;
     if ((d === null || edit) && last) { rows[rows.length - 1].type = text(g.at(i, sub.type)); rows[rows.length - 1].memo = text(g.at(i, sub.memo)); if (sub.account !== undefined) rows[rows.length - 1].contra = text(g.at(i, sub.account)); last = false; continue; }
     const inc = amount(g.at(i, m.inc)), dec = amount(g.at(i, m.dec));
     if (d === null || Number.isNaN(d) || Number.isNaN(inc) || Number.isNaN(dec)) { bad.push({ line: i + 1, why: d === null || Number.isNaN(d) ? 'تاريخ غير مفهوم' : 'مبلغ غير مفهوم', text: full.slice(0, 120) }); last = false; continue; }
     const b = amount(g.at(i, m.bal)), net = (inc || 0) - (dec || 0);
-    if (b === null || Number.isNaN(b) || (run !== null && Math.abs(run + net - b) > 5)) chain = false; else if (run === null) open = b - net; run = b;
+    const f = b === null ? chained(g.at(i, m.bal), i + 1, prevLine) : null;
+    if (f) { if (f.open !== undefined) open = f.open; run = (run === null ? f.open : run) + net; }
+    else if (b === null || Number.isNaN(b) || (run !== null && Math.abs(run + net - b) > 5)) chain = false; else { if (run === null) open = b - net; run = b; }
+    prevLine = i + 1;
     rows.push({ line: i + 1, id: '', acct, name: who === undefined ? '' : text(g.at(i, who)), doc: text(g.at(i, m.doc)), date: d, type: '', curRaw: '', memo: '', dr: inc || 0, cr: dec || 0 }); last = true;
   }
   const head = []; for (let i = 0; i < row; i++) { const t = text(g.at(i, 0)); if (t) head.push(t); }
-  return { head, rows, bad, totals: [], blank, order, lines: null, open: chain ? open : null, broken: !chain };
+  close();
+  return { head, rows, bad, totals: [], blank, order, lines: null, open: chain ? total : null, broken: !chain, sections, tail };
 }
 function finish(r, src, opt) {
   const { rows, bad } = r, notes = [];
@@ -183,11 +218,13 @@ function finish(r, src, opt) {
   if (z) notes.push(n(z) + ' مبلغها صفر. قُرئت ولم تُحذف'); if (t) notes.push(n(t) + ' مبلغها 0.01 أو أقل. قُرئت ولم تُحذف');
   unknown.forEach(n => notes.push('عملة غير معروفة «' + n + '». ستظهر باسمها'));
   if (r.order === 'mdy') notes.push('التواريخ في هذا الملف مكتوبة بترتيب شهر/يوم، وقُرئت على هذا الأساس');
+  if (r.sections > 1) notes.push('في هذه الورقة ' + r.sections + ' سجلات تحت بعض، وقُرئت كلها');
+  if (r.tail) notes.push('قسم الخلاصة من السطر ' + r.tail + ' إلى آخر الورقة لم يُقرأ كحركات');
   const opening = {};
   if (r.open) { const c = rows[0].cur; opening[c] = r.open; notes.push('الرصيد الافتتاحي في السجل ' + money(r.open) + ' ' + c + '. يدخل في الفارق'); }
   if (r.broken) notes.push('لم أستطع حساب الرصيد الافتتاحي لأن عمود الرصيد لا يتسلسل، فالفارق من الحركات فقط. صدّر السجل من Register دون تعديل أو ترتيب');
   const days = rows.map(x => x.date), lo = days.reduce((a, b) => Math.min(a, b), Infinity), hi = days.reduce((a, b) => Math.max(a, b), -Infinity);
-  return { ok: !problems.length, opening, head: r.head, title: Object.keys(accounts).join('، '), kind: src.kind, sheet: src.name, rows, problems, notes, stats, accounts, from: lo, to: hi, count: rows.length, lines: { all: r.lines, blank: r.blank, totals: r.totals.length, bad: bad.length }, totalOk };
+  return { ok: !problems.length, opening, head: r.head, title: Object.keys(accounts).join('، '), kind: src.kind, sheet: src.name, sections: r.sections || 1, rows, problems, notes, stats, accounts, from: lo, to: hi, count: rows.length, lines: { all: r.lines, blank: r.blank, totals: r.totals.length, bad: bad.length }, totalOk };
 }
 function add(o, k, x) { const s = o[k] = o[k] || { count: 0, dr: 0, cr: 0, net: 0 }; s.count++; s.dr += x.dr; s.cr += x.cr; s.net += x.net; }
 /* الجاري قد يكون موزعاً على أكثر من حساب في الشركة نفسها: نأخذ ما اختاره المستخدم ونعامله كحساب واحد */
@@ -249,7 +286,7 @@ function mentioned(acct, companies) {
   return companies.filter(c => [c.name, c.full].some(n => { const p = words(n || ''); return p.length && p.every(x => w.includes(x)); }));
 }
 function sides(a, b, companies) {
-  const partner = f => { const hit = Object.keys(f.accounts).map(n => mentioned(n, companies)).filter(h => !f.parts || h.length); const codes = new Set([].concat(...hit).map(c => c.code)); return hit.length && hit.every(h => h.length === 1) && codes.size === 1 ? hit[0][0] : null; };
+  const partner = f => { const hit = Object.keys(f.accounts).map(n => mentioned(n, companies)).filter(h => !(f.parts || f.sections > 1) || h.length); const codes = new Set([].concat(...hit).map(c => c.code)); return hit.length && hit.every(h => h.length === 1) && codes.size === 1 ? hit[0][0] : null; };
   const pa = partner(a), pb = partner(b);
   if (pa && pb && pa.code === pb.code) return { ok: false, why: 'الملفان من دفاتر الشركة نفسها: كلاهما حساب جاري ' + pa.name + '. ارفع كشف كل شركة.' };
   if (!pa || !pb) return { ok: false, need: 'sides', guess: [pb, pa].map(c => c && c.code) };

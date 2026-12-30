@@ -134,4 +134,17 @@ const D = 46100, say = f => f.problems.map(p => p.line + ':' + p.why);
   is('حسابان لطرف واحد', R.pickAccounts(two, ['ح1', 'ح2']).stats['دولار'].net, 3000);
   is('رصيد كل حساب ظاهر', two.accounts['ح2'].cur['دولار'].net, 8000);
 }
+{ // ورقة فيها سجلان تحت بعض، ورصيدها معادلات بلا قيمة محفوظة، وتحتها قسم خلاصة
+  const title = n => [['شركة'], ['Register: ' + n], [], ['Date', 'Number', 'Payee', '', 'Increase', 'Decrease', 'Balance'], ['', 'Type', 'Account', 'Memo']];
+  const f = t => ({ t: 'n', f: t }), row = (d, n, inc, dec, bal) => [[d, n, '', '', inc, dec, bal], ['', 'Journal', 'x', n]];
+  const sheet = tail => [...title('جاري النخيل'), ...row('1/2/2026', 'J1', 10, null, f('25+E6-F6')), ...row('2/2/2026', 'J2', null, 4, f('G6+E8-F8')), [], ...title('عهدة سالم'), ...row('3/2/2026', 'J3', 7, null, f('0+E16-F16')), [], ...tail];
+  const a = R.read(X, book({ R: sheet([['المطابقة بين الشركتين'], ['أولاً: الارصدة'], ['', '', '', 'الفارق', 0]]) }), { cur: 'SAR' });
+  is('سجلان في ورقة واحدة', [a.ok, a.count, a.sections, Object.keys(a.accounts).sort()], [true, 3, 2, ['جاري النخيل', 'عهدة سالم']]);
+  is('الرصيد الافتتاحي من معادلة أول سطر في كل سجل', a.opening, { 'سعودي': 25000 });
+  is('ونذكر أن الخلاصة لم تُقرأ', a.notes.some(t => /قسم الخلاصة/.test(t)), true);
+  const b = R.read(X, book({ R: sheet([['أولاً: الارصدة'], ...row('4/2/2026', 'J4', 3, null, 1)]) }), { cur: 'SAR' });
+  is('حركة بعد عنوان الخلاصة لا تضيع', [b.ok, b.rows.some(r => r.doc === 'J4') || b.problems.length > 0], [false, true]);
+  const c = R.read(X, book({ R: [...title('ح'), ...row('1/2/2026', 'J1', 10, null, f('0+E6-F6')), ...row('2/2/2026', 'J2', 1, null, f('SUM(E6:E8)'))] }), { cur: 'SAR' });
+  is('معادلة رصيد بشكل آخر لا نعتمدها', [c.opening, c.notes.some(t => /لا يتسلسل/.test(t))], [{}, true]);
+}
 console.log('نجح ' + ok + '، فشل ' + bad); process.exit(bad ? 1 : 0);

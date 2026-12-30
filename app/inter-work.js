@@ -13,7 +13,7 @@ const turn = (s, f) => (s !== 1 || !flipped ? f : InterRead.flip(f));
 const JOB = {
   read: ({ slot, part, buf, opt }) => {
     lib('XLSX', 'lib/xlsx-0.20.3.min.js');
-    if (buf) { delete parts[slot][part]; try { books[slot][part] = XLSX.read(new Uint8Array(buf), { raw: true }); } catch (e) { throw new Error('تعذّر فتح الملف. تأكد أنه ملف إكسل صحيح'); } }
+    if (buf) { delete parts[slot][part]; try { books[slot][part] = XLSX.read(new Uint8Array(buf), { raw: true, sheetStubs: true }); /* sheetStubs: معادلة الرصيد بلا قيمة محفوظة تبقى */ } catch (e) { throw new Error('تعذّر فتح الملف. تأكد أنه ملف إكسل صحيح'); } }
     const f = InterRead.read(XLSX, books[slot][part], opt || {}); if (f.rows) parts[slot][part] = f; else delete parts[slot][part]; return lean(f);
   },
   merge: ({ slot, list }) => { keys[slot] = list.map(x => x.part); names[slot] = list.map(x => x.name); files[slot] = null; files[slot] = sideFile(slot); return lean(files[slot]); },
