@@ -256,7 +256,7 @@ function match(A, B, opt) {
         hits.push({ t, L: list[0].L, e: list[0].e - Math.log10(1 + odds) * 3, odds, ways: list.length, clear: list.length < 2 || list[0].e - list[1].e >= 1, cut: got.cut });
       });
       hits.sort((x, y) => y.e - x.e || order(x.t, y.t)).forEach(h => { const L = [h.t].concat(h.L); if (!L.every(free) || h.odds > (final ? 1 : 3)) return; const ok = zero(L) === 'ok';
-        add(ok ? 'ok' : 'rev', bySide(L), h.clear && h.odds < 0.3 ? 'likely' : 'maybe', (ok ? 'قبوضات وإيداع: ' : 'قبض وإيداع داخل الشركة نفسها: ') + docsOf(h.L) + ' مجموعها يساوي ' + h.t.doc + (h.clear ? '' : '، ويوجد أكثر من حل'), { stage: 'cash', kind: ok ? undefined : 'amount', ways: h.ways, score: h.e }); });
+        add(ok ? 'ok' : 'rev', bySide(L), 'maybe', (ok ? 'قبوضات وإيداع: ' : 'قبض وإيداع داخل الشركة نفسها: ') + docsOf(h.L) + ' مجموعها يساوي ' + h.t.doc + (h.clear ? '' : '، ويوجد أكثر من حل'), { stage: 'cash', kind: ok ? undefined : 'amount', ways: h.ways, score: h.e }); });
     };
     if (final) { go(1, 5, true); go(2, 9, true); } else if (step === 'pure') { go(1, 5); go(3, 6); } else { go(2, 5, true); go(5, 9, true); }
   }
@@ -471,6 +471,19 @@ function check(res, A, B) {
   Object.keys(raw).forEach(c => { if (raw[c] !== (got[c] || 0)) bad.push('مجموع الحالات لا يساوي فارق الملفين في ' + c); });
   return bad;
 }
+/* آخر نظرة على المعلق قبل عرضه: ما لا يحتمل إلا مقابلاً واحداً.
+   في الدفترين: المبلغ نفسه معكوساً خلال يوم. في الدفتر نفسه: المبلغ نفسه معكوساً خلال شهر مع كلمة مميزة مشتركة (اسم شخص مثلاً) */
+const PLAIN = new Set('مقابل قيمة قيمه مبلغ حساب بموجب اشعار رقم شهر تاريخ نظر الاخ عبر حوالة حواله ايداع سداد دفعة دفعه جاري شركة شركه ريال سعودي يمني دولار عماني'.split(' '));
+const names = r => new Set((String(r.memo || '').match(/[\u0621-\u064A]{4,}/g) || []).filter(w => !PLAIN.has(w)));
+function pairLeftovers(res) {
+  const tie = (type, x, y, kind, why) => { const g = { type, rows: [x, y].sort((a, b) => a.side - b.side || order(a, b)), conf: 'maybe', kind, why, sum: 0 }; g.rows.forEach(r => { r.link = g; delete r.checked; }); res.links.push(g); res.open.splice(res.open.indexOf(x), 1); res.open.splice(res.open.indexOf(y), 1); };
+  const pass = (fits, type, kind, why) => res.open.slice().forEach(x => {
+    if (x.link || !x.net) return; const only = r => res.open.filter(o => o !== r && o.cur === r.cur && o.net === -r.net && fits(r, o));
+    const got = only(x); if (got.length === 1 && only(got[0]).length === 1) tie(type, x, got[0], kind, why);
+  });
+  pass((r, o) => r.side !== o.side && Math.abs(r.date - o.date) <= 1, 'ok', 'leftover', 'المبلغ نفسه في التاريخ نفسه، ولا يوجد غيرهما معلقاً بهذا المبلغ');
+  pass((r, o) => r.side === o.side && Math.abs(r.date - o.date) <= 31 && (w => [...names(o)].some(t => w.has(t)))(names(r)), 'rev', 'amount', 'قيدان متقابلان بالمبلغ نفسه خلال شهر، وبيانهما يذكر الشيء نفسه');
+}
 /* كما يفعل المحاسب: إذا تطابق الرصيد فما بقي دون مقابل (خصم، عكس، تقسيط) مجموعه صفر، فيُغلق معاً ولا يُسأل عنه */
 function settleBalance(res) {
   const all = res.a.concat(res.b), closed = [];
@@ -479,7 +492,6 @@ function settleBalance(res) {
     if (rows.length && Math.abs(total(rows)) > TOL) { // الفارق كله حركة واحدة معلقة: نتركها وحدها ونغلق الباقي
       left = res.open.filter(r => r.cur === cur && Math.abs(r.net - total(rows)) <= TOL).sort(order).pop(); if (!left) return; rows = rows.filter(r => r !== left);
     }
-    res.links.forEach(g => { if (g.type === 'ok' && g.conf === 'maybe' && g.rows[0].cur === cur) g.conf = 'likely'; });
     closed.push(cur); if (!rows.length) return;
     diffs.forEach(g => res.links.splice(res.links.indexOf(g), 1)); res.open = res.open.filter(r => r.cur !== cur || r === left);
     const two = new Set(rows.map(r => r.side)).size === 2; if (!two && total(rows) !== 0) return; const g = { type: two ? 'ok' : 'rev', conf: 'likely', kind: 'balance', sum: total(rows), rows: rows.sort((a, b) => a.side - b.side || order(a, b)), why: 'الرصيد مطابق: هذه الحركات (خصومات وعكوسات وتقسيط) مجموعها صفر، فأُغلقت معاً دون ربط سطر بسطر' };
@@ -487,6 +499,6 @@ function settleBalance(res) {
   });
   return closed;
 }
-const api = { settleBalance, match, check, summary, parse, tail, TOL };
+const api = { pairLeftovers, settleBalance,match, check, summary, parse, tail, TOL };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Inter = api;
 })(typeof self !== 'undefined' ? self : this);

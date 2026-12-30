@@ -20,7 +20,7 @@ function model(res, cur, opt) {
   const at = books.map(L => { let n = 4, p = 0; const rows = [], bars = []; const upto = k => { for (; p < k; p++) bars.push([n++, marks[p]]); }; L.forEach(r => { upto((r.old || marks.length + 1) - 1); rows.push(n++); }); upto(marks.length); return { rows, bars, end: n }; });
   const code = r => (r.link ? r.link.type : 'red'), docs = L => uniq(L.map(r => r.doc || 'بدون رقم')).join(' + '), side = (g, s) => g.rows.filter(r => r.side === s);
   const other = r => {
-    const g = r.link; if (!g) return ''; if (g.kind === 'zero') return 'مبلغها صفر'; if (g.kind === 'tiny') return 'كسور';
+    const g = r.link; if (!g) return ''; if (g.kind === 'balance') return 'مغلق بالرصيد، ليس سطراً بسطر'; if (g.kind === 'zero') return 'مبلغها صفر'; if (g.kind === 'tiny') return 'كسور';
     if (g.kind === 'settle') return 'تسوية فروقات ' + MONTHS[parts(r.date)[1] - 1];
     const o = g.type === 'rev' ? g.rows.filter(x => x !== r) : side(g, 1 - r.side); if (g.kind === 'pool' && o.length > 1) return 'مصاريف مجمعة شهر ' + g.month.split('/')[0]; return docs(o);
   };

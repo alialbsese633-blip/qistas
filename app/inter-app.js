@@ -150,7 +150,7 @@ async function run() {
 const refresh = () => { sum = I.summary(st); Object.keys(sum).forEach(c => { sum[c].ask = V.needs(st, c).look.length; sum[c].gaps = st.links.filter(g => g.rows[0].cur === c && (g.type === 'diff' || g.type === 'pool')).length; }); };
 const CONF = { sure: 'مؤكد', likely: 'مرجّح', maybe: 'محتمل', user: 'يدوي' };
 function stateOf(x) {
-  if (x.old) return ['past', 'معتمد سابقاً']; if (x.rows && x.kind === 'balance') return ['ok', 'مطابق بالرصيد']; if (!x.rows) return ['red', 'لم تقيد في ' + N[1 - x.side]]; if (x.type === 'ok') return ['ok', x.conf === 'maybe' && !x.done ? 'ينتظر موافقتك' : x.kind === 'pool' && !x.detail ? 'مطابق بالإجمالي' : x.kind === 'pool' ? 'مطابق بالتفصيل' : 'مطابق'];
+  if (x.old) return ['past', 'معتمد سابقاً']; if (x.rows && x.kind === 'balance') return ['pool', 'مغلق بالرصيد']; if (!x.rows) return ['red', 'لم تقيد في ' + N[1 - x.side]]; if (x.type === 'ok') return ['ok', x.conf === 'maybe' && !x.done ? 'ينتظر موافقتك' : x.kind === 'pool' && !x.detail ? 'مطابق بالإجمالي' : x.kind === 'pool' ? 'مطابق بالتفصيل' : 'مطابق'];
   if (x.kind === 'opening') return x.type === 'ok' ? ['ok', 'يقابل الرصيد الافتتاحي'] : ['diff', 'فرق الرصيد الافتتاحي'];
   return x.type === 'diff' ? ['diff', x.kind === 'settle' ? 'قيد تسوية' : 'فرق مبلغ'] : x.type === 'pool' ? ['pool', 'مصاريف مجمعة فيها فرق'] : ['rev', x.kind === 'explicit' ? 'عكس صريح' : x.kind === 'amount' ? 'تقابل بالمبلغ' : 'قيود متقابلة'];
 }
@@ -229,9 +229,11 @@ async function tie(rows) {
   if (act({ t: 'tie', diff: j.type === 'diff', rows: rows.map(V.id) }, 'رُبطت الحركات')) { sel.clear(); $('#dock').innerHTML = ''; part(); }
 }
 async function excel() {
-  const v = await ask('تصدير إكسل', '', 'تصدير', '<fieldset class="ex"><label><input type="radio" name="w" value="classic" checked>كشف المطابقة (سجلات الطرفين ملونة، والأرصدة والفارق)</label><label><input type="radio" name="w" value="one">تقرير مفصل: ' + esc(cur) + '</label><label><input type="radio" name="w" value="all">كل العملات في ملف مضغوط واحد</label></fieldset><label class="ex"><input type="checkbox" name="f">بالمعادلات، حتى تتغير المجاميع إذا عدّلت رقماً</label>'); if (!v) return;
+  // «بشكل السجلات» لعملة واحدة فقط، وهو الافتراضي حينها
+  const reg = Object.keys(sum).length === 1, opt = (val, text, on) => '<label><input type="radio" name="w" value="' + val + '"' + (on ? ' checked' : '') + '>' + text + '</label>';
+  const v = await ask('تصدير إكسل', '', 'تصدير', '<fieldset class="ex">' + (reg ? opt('classic', 'بشكل السجلات: سجلات الطرفين ملونة، والأرصدة والفارق', true) : '') + opt('all', 'بشكل ملف المطابقة: ملف لكل عملة، مضغوطة', !reg) + opt('simple', 'مبسّط يفهمه أي أحد: ماذا حصل وماذا نعمل') + opt('one', 'ملف المطابقة: ' + esc(cur) + ' فقط') + '</fieldset><label class="ex"><input type="checkbox" name="f">بالمعادلات، حتى تتغير المجاميع إذا عدّلت رقماً</label>'); if (!v) return;
   const left = v.get('w') === 'one' ? sum[cur].ask : Object.values(sum).reduce((s, x) => s + x.ask, 0); busy = 'x'; document.body.classList.add('busy'); toast('جارٍ تجهيز ملف الإكسل وفحصه');
-  try { const f = v.get('w') === 'classic' ? await job('classic', { ops: st.ops, co: [X.a.name, X.b.name] }) : await job('excel', { ops: st.ops, cur: v.get('w') === 'one' ? cur : null, opt: { co: [X.a, X.b].map(c => ({ name: c.name, short: c.name })), C: st.base.to, user: X.user, formulas: !!v.get('f') } }); download(f.data, f.name); toast('صُدّر ' + f.name + (left ? '. فيه ' + left + ' لم تراجعها بعد' : '')); }
+  try { const o = { co: [X.a, X.b].map(c => ({ name: c.name, short: c.name })), C: st.base.to, user: X.user, formulas: !!v.get('f') }, w = v.get('w'); const f = w === 'classic' ? await job('classic', { ops: st.ops, co: [X.a.name, X.b.name] }) : w === 'simple' ? await job('simple', { ops: st.ops, opt: o }) : await job('excel', { ops: st.ops, cur: w === 'one' ? cur : null, opt: o }); download(f.data, f.name); toast('صُدّر ' + f.name + (left ? '. فيه ' + left + ' لم تراجعها بعد' : '')); }
   catch (e) { await ask('لم يُصدّر الملف', e.message, 'حسناً'); }
   busy = ''; document.body.classList.remove('busy');
 }

@@ -28,7 +28,7 @@ const JOB = {
     words = learn || []; let got, k = null; if (prev) k = InterKeep.next(prev, full, to);
     const go = k ? k.free : upto, res = Inter.match(go[0], go[1], { keep: true, learn: words }); hint = res;
     if (k) { const j = InterKeep.join(k, res); got = j; const past = s => k.old.concat(k.hold).reduce((L, g) => L.concat(g.rows.filter(r => r.side === s)), []); raw = [0, 1].map(s => past(s).concat(k.free[s])); } else { got = res; raw = upto; }
-    source = { chosen, to }; Inter.settleBalance(got);
+    source = { chosen, to }; Inter.pairLeftovers(got); Inter.settleBalance(got);
     got.links.forEach((g, i) => { g.id = i + 1; }); const bad = Inter.check(got, raw[0], raw[1]); if (bad.length) throw new Error('المطابقة لم تجتز الفحص: ' + bad.slice(0, 3).join('، '));
     pack = Object.assign(InterReview.pack(got), { to, from: raw[0].concat(raw[1]).reduce((m, r) => Math.min(m, r.date), Infinity), marks: prev ? prev.marks : [], alerts: k ? k.alerts : [], unseen: k ? k.unseen : 0, cut: full[0].concat(full[1]).filter(r => r.date > to).length }); return pack;
   },
@@ -53,9 +53,16 @@ const JOB = {
   classic: async ({ ops, co }) => {
     if (!source) throw new Error('هذا الشكل يحتاج الملفات نفسها. ارفع الكشفين من جديد ثم صدّر');
     lib('ExcelJS', 'lib/exceljs-4.4.0.min.js'); if (!self.InterClassic) importScripts('inter-classic.js');
-    const st = InterReview.open(pack, ops), state = new Map(); st.links.forEach(g => g.rows.forEach(r => state.set(r.side + '|' + r.key, g.type === 'ok' ? 'ok' : g.type === 'rev' ? 'rev' : 'diff')));
+    const st = InterReview.open(pack, ops), state = new Map(); st.links.forEach(g => g.rows.forEach(r => state.set(r.side + '|' + r.key, g.kind === 'balance' ? 'bal' : g.conf === 'maybe' && !g.done ? 'check' : g.type === 'ok' ? 'ok' : g.type === 'rev' ? 'rev' : 'diff')));
     const sides = source.chosen.map((f, s) => ({ name: co[s], parts: f.parts || [f], rows: f.rows, cur: (f.rows[0] || {}).cur }));
     const out = await InterClassic.make(ExcelJS, { sides, to: source.to, status: (s, r) => state.get(s + '|' + r.key) || 'red' }); return { name: out.name, data: new Uint8Array(out.data) };
+  },
+  /* التصدير المبسط: كل العملات في ملف واحد */
+  simple: async ({ ops, opt }) => {
+    lib('ExcelJS', 'lib/exceljs-4.4.0.min.js'); if (!self.InterSheet) importScripts('inter-sheet.js'); if (!self.InterSimple) importScripts('inter-simple.js');
+    const st = InterReview.open(pack, ops); if (st.skipped.length) throw new Error('تعذّر تطبيق قرار من قراراتك: ' + st.skipped[0].why); const bad = Inter.check(st, raw[0], raw[1]); if (bad.length) throw new Error('المطابقة لم تجتز الفحص، فلا يمكن تصديرها: ' + bad.slice(0, 3).join('، '));
+    const o = Object.assign({}, opt, { raw, marks: pack.marks.filter(m => m.cut < opt.C) }), models = Array.from(new Set(st.a.concat(st.b).map(r => r.cur))).map(c => InterSheet.model(st, c, o));
+    const out = await InterSimple.make(ExcelJS, { models, to: opt.C }); return { name: out.name, data: new Uint8Array(out.data) };
   },
   /* نعيد تطبيق القرارات هنا على نسخة المحرك الأصلية، ثم نفحص ونصدّر */
   excel: async ({ ops, cur, opt }) => {

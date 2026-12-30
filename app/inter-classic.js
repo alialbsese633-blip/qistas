@@ -2,8 +2,8 @@
    ولون على المبلغ يبين حاله، وسطر «تمت المطابقة الى هنا»، ثم الأرصدة والفارق. منطق خالص بلا واجهة */
 (function (root) {
 'use strict';
-const FILL = { ok: 'FFC6EFCE', diff: 'FFFFEB9C', red: 'FFFFC7CE', rev: 'FFD9D9D9' };
-const LEGEND = [['ok', 'مطابق (موجود في الطرفين، أو ضمن مجموعة تساوي صفراً)'], ['diff', 'موجود في الطرفين لكن فيه فرق مبلغ'], ['red', 'لم يقيد في الطرف الآخر'], ['rev', 'قيد وعكسه داخل نفس الدفاتر']];
+const FILL = { ok: 'FFC6EFCE', diff: 'FFFFEB9C', red: 'FFFFC7CE', rev: 'FFD9D9D9', check: 'FFFCD5B4', bal: 'FFBDD7EE' };
+const LEGEND = [['ok', 'مطابق (موجود في الطرفين)'], ['check', 'ربط محتمل غير مؤكد: تأكد منه'], ['bal', 'مغلق بالرصيد: مجموعها صفر، لكن لم يُربط كل سطر بمقابله'], ['diff', 'موجود في الطرفين لكن فيه فرق مبلغ'], ['red', 'لم يقيد في الطرف الآخر'], ['rev', 'قيد وعكسه داخل نفس الدفاتر']];
 const R = typeof module !== 'undefined' && module.exports ? require('./inter-read.js') : root.InterRead;
 const FMT = '#,##0.00#;-#,##0.00#', date = n => new Date(n * 864e5);
 const paint = (c, k) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: FILL[k] } }; };
