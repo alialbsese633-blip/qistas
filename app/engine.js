@@ -70,7 +70,7 @@ function detect(XLSX, wb) {
 }
 function fail(msg) { const e = new Error(msg); e.user = true; throw e; }
 
-function readBank(src) {
+function readBank(src, name) {
   const { g, h } = src, m = Object.assign({ val: h.map.txn }, h.map), rows = [], problems = [];
   let account = '';
   for (let i = 0; i < h.row; i++) for (let j = 0; j < g.cols; j++) { const a = text(g.at(i, j)).replace(/(\d) (?=\d)/g, '$1').match(/OM\d{10,}/); if (a) account = a[0]; }
@@ -94,8 +94,56 @@ function readBank(src) {
     if (list[i].bal != null && list[i - 1].bal != null && list[i - 1].bal + list[i].amt !== list[i].bal)
       problems.push('الرصيد الجاري في كشف البنك لا يتسلسل عند السطر ' + list[i].line + ' (قد تكون حركة محذوفة أو معدّلة)');
   if (list[0].bal == null) fail('عمود «الرصيد الجاري» فارغ في كشف البنك، ولا يمكن المطابقة بدونه.');
-  stamp(list, r => [r.txn, r.date, r.amt, r.desc].join('|'));
-  return { account, rows: list, open: list[0].bal - list[0].amt, close: list[list.length - 1].bal, problems };
+  const notes = problems.filter(t => !/^الرصيد الجاري/.test(t));
+  stampBank(list);
+  if (name) list.forEach(r => { r.doc = name; });
+  return { account, rows: list, open: list[0].bal - list[0].amt, close: list[list.length - 1].bal, problems, notes, file: name || '', files: [span(name || '', list)], gaps: [], dups: 0 };
+}
+const stampBank = list => stamp(list, r => [r.txn, r.date, r.amt, r.desc].join('|'));
+const span = (name, rows) => ({ name, from: Math.min(...rows.map(r => r.txn)), to: Math.max(...rows.map(r => r.txn)), n: rows.length });
+
+/* دمج كشفين لنفس الحساب (البنك لا يصدّر أكثر من 30 يوماً): الحركة المكررة في الفترة المتداخلة تُحسب مرة،
+   والترتيب يتبع تسلسل الرصيد الجاري لا ترتيب رفع الملفات. النقص بين ملفين يظهر في gaps */
+function mergeBank(a, b) {
+  if (a.account && b.account && a.account !== b.account) fail('الكشفان لحسابين مختلفين: ' + a.account + ' و ' + b.account);
+  const parts = x => x.files || [span(x.file, x.rows)];
+  if (span('', b.rows).from < span('', a.rows).from) { const t = a; a = b; b = t; }
+  const copy = x => x.rows.map(r => Object.assign({ doc: x.file }, r));
+  const list = copy(a), key = r => [r.txn, r.date, r.amt, r.bal, r.desc].join('|'), have = new Map();
+  list.forEach(r => { const k = key(r); if (!have.has(k)) have.set(k, []); have.get(k).push(r); });
+  let dups = 0;
+  const other = copy(b).map(r => { const q = have.get(key(r)), same = q && q.shift(); if (same) dups++; return { r, same }; });
+  for (let i = 0; i < other.length; i++) {
+    if (other[i].same) continue;
+    let j = i; while (j < other.length && !other[j].same) j++;
+    const run = other.slice(i, j).map(x => x.r);
+    place(list, run, i ? list.indexOf(other[i - 1].same || other[i - 1].r) + 1 : j < other.length ? list.indexOf(other[j].same) : -1);
+    i = j - 1;
+  }
+  const notes = Array.from(new Set((a.notes || a.problems || []).concat(b.notes || b.problems || []))), problems = notes.slice(), gaps = [];
+  for (let i = 1; i < list.length; i++) {
+    const p = list[i - 1], r = list[i];
+    if (p.bal == null || r.bal == null || p.bal + r.amt === r.bal) continue;
+    const t = p.doc !== r.doc ? 'توجد حركات ناقصة بين يوم ' + fmtDay(p.txn) + ' ويوم ' + fmtDay(r.txn) + ': الرصيد لا يتصل بين «' + p.doc + '» و«' + r.doc + '». ارفع الكشف الذي يغطي هذه الأيام'
+      : 'الرصيد الجاري لا يتسلسل في «' + r.doc + '» عند السطر ' + r.line + ' (قد تكون حركة محذوفة أو معدّلة)';
+    problems.push(t); gaps.push(t);
+  }
+  stampBank(list);
+  const files = parts(a).concat(parts(b)).filter((f, i, l) => l.findIndex(g => g.name === f.name && g.from === f.from && g.to === f.to && g.n === f.n) === i);
+  return { account: a.account || b.account, rows: list, open: list[0].bal - list[0].amt, close: list[list.length - 1].bal, problems, notes, gaps, files, file: files.map(f => f.name).join('، '), dups: (a.dups || 0) + (b.dups || 0) + dups };
+}
+/* مكان مجموعة حركات جديدة: حيث يتصل الرصيد قربها من الموضع المتوقع، في نفس الأيام */
+function place(list, run, at) {
+  const head = run[0], tail = run[run.length - 1], open = head.bal - head.amt;
+  if (at < 0) { at = list.length; while (at && list[at - 1].txn > head.txn) at--; }
+  let best = at, score = -1;
+  for (let p = 0; p <= list.length; p++) {
+    const l = list[p - 1], n = list[p];
+    if ((l && l.txn > head.txn + 3) || (n && n.txn < tail.txn - 3)) continue;
+    const s = (l && l.bal === open ? 1 : 0) + (n && n.bal - n.amt === tail.bal ? 1 : 0);
+    if (s > score || (s === score && Math.abs(p - at) < Math.abs(best - at))) { score = s; best = p; }
+  }
+  list.splice(score > 0 ? best : at, 0, ...run);
 }
 
 function readBook(src) {
@@ -281,7 +329,22 @@ function run(input, feeBy) {
     B = prev.carry.filter(r => r.side === 'bank').map(r => Object.assign({}, r, { carried: true })).concat(B);
     K = prev.carry.filter(r => r.side === 'book').map(r => Object.assign({}, r, { carried: true })).concat(K);
     const min = Math.min.apply(null, book.rows.map(r => r.date)), ids = new Set(book.rows.map(r => r.id));
-    prev.lately.filter(r => r.date > min && !ids.has(r.id)).forEach(r => warnings.push({ kind: 'changed', text: 'القيد ' + r.num + ' بتاريخ ' + fmtDay(r.date) + ' ومبلغ ' + (r.amt / 1000).toFixed(3) + ' سبق اعتماده، ثم عُدّل أو حُذف من نتسويت' }));
+    let there = r => ids.has(r.id);
+    if (prev.seenBook) {
+      // الأساس من ملف رئيس الحسابات: بيان القيد فيه قد يختلف عن تصدير نتسويت، فنعرف القيد برقمه وتاريخه ومبلغه
+      const count = l => { const m = new Map(); l.forEach(k => m.set(k, (m.get(k) || 0) + 1)); return m; };
+      const left = count(prev.seenBook), now = count(book.rows.map(looseKey)), carried = K.filter(r => r.carried), matched = new Set();
+      K = K.filter(r => {
+        if (r.carried || r.date > prev.cutoff) return true;
+        const k = looseKey(r), n = left.get(k); if (!n) return true;
+        left.set(k, n - 1);
+        const c = carried.find(x => !matched.has(x) && looseKey(x) === k); // القيد المعلق يأخذ نوعه وحسابه من السجل
+        if (c) { matched.add(c); Object.assign(c, { type: r.type, acct: r.acct, memo: r.memo, payee: r.payee }); }
+        return false;
+      });
+      there = r => now.has(looseKey(r));
+    }
+    prev.lately.filter(r => r.date > min && !there(r)).forEach(r => warnings.push({ kind: 'changed', text: 'القيد ' + r.num + ' بتاريخ ' + fmtDay(r.date) + ' ومبلغ ' + (r.amt / 1000).toFixed(3) + ' سبق اعتماده، ثم عُدّل أو حُذف من نتسويت' }));
     K.filter(r => !r.carried && r.date <= prev.cutoff).forEach(r => { r.back = true; });
     const late = K.filter(r => r.back).length;
     if (late) warnings.push({ kind: 'info', text: late + ' قيد أُدخل في نتسويت بتاريخ سابق للمطابقة المعتمدة (' + fmtDay(prev.cutoff) + ')' });
@@ -682,6 +745,68 @@ function approve(res, bank, book, prev, notes) {
   return { cutoff: res.cutoff, bankBal: res.bankBal, bookBal: res.bookBal, residue, carry, seen, lately, learned: res.learned, open: carryIds.size, notes: notes || {} };
 }
 
-const api = { PROFILE, detect, readBank, readBook, reconcile, approve, milli, day, iso, fromIso, fmtDay, sum, TOL, VISA_TID, LINK_TID };
+/* ---------- مطابقة رئيس الحسابات أساساً ----------
+   ملفه فيه كشف البنك، وكشف الشركة، وملخص يسوّي الرصيدين. يصير «مطابقة معتمدة» كما هو: رصيداه وبنوده المعلقة،
+   والمطابقة التالية تبدأ بعده. لا يُقبل إلا إذا تطابقت أرقام الملخص مع الكشفين ومع بعضها */
+const looseKey = r => r.num + '|' + r.date + '|' + r.amt;
+function readAccountant(XLSX, wb, name) {
+  const rowsOf = n => { const g = grid(XLSX, wb.Sheets[n]), out = []; for (let i = 0; i < g.rows; i++) { const l = []; for (let j = 0; j < g.cols; j++) l.push(g.at(i, j)); out.push(l); } return out; };
+  let sum_ = null;
+  for (const n of wb.SheetNames) { const L = rowsOf(n); if (L.some(l => l.some(c => /صافي رصيد البنك/.test(text(c))))) sum_ = L; }
+  if (!sum_) fail('هذا ليس ملف مطابقة: لم أجد ورقة الملخص وفيها «صافي رصيد البنك»');
+  let cutoff = null;
+  for (const l of sum_.slice(0, 5)) for (const c of l) { const m = text(c).match(/ملخص مطابقة.*?(\d{1,2})\/+(\d{1,2})\/+(\d{4})/); if (m) cutoff = day(+m[3], +m[2], +m[1]); }
+  if (cutoff == null) fail('لم أجد تاريخ المطابقة في عنوان الملخص');
+  const found = detect(XLSX, wb), bs = found.find(x => x.kind === 'bank'), ks = found.find(x => x.kind === 'book');
+  if (!bs || !ks) fail('ملف المطابقة يحتاج ورقة كشف البنك وورقة كشف الشركة');
+  const bank = readBank(bs, name), book = readBook(ks);
+  if (bank.problems.length) fail(bank.problems[0]);
+  // ورقة الشركة في ملفه بسطر واحد لكل قيد، فالبيان يقع في خانة الاسم
+  if (book.rows.every(x => !x.memo && !x.type)) book.rows.forEach(x => { x.memo = x.payee; x.payee = ''; });
+  stamp(book.rows, x => [x.num, x.date, x.amt, x.memo].join('|'));
+
+  let head = null;
+  for (const l of sum_) { const t = l.map(text), d = t.findIndex(x => x === 'البيان'), a = t.findIndex(x => x === 'المبلغ'); if (d >= 0 && a >= 0) { head = { d, a }; break; } }
+  if (!head) fail('لم أجد عمودي «البيان» و«المبلغ» في الملخص');
+  const part = {}, co = [], bk = [];
+  let side = '';
+  for (const l of sum_) {
+    const t = text(l[head.d]), v = parseAmount(l[head.a]), ref = head.d >= 2 ? text(l[head.d - 2]) : '';
+    if (t === 'رصيد الشركة') { part.co = v; side = 'co'; } else if (t === 'صافي رصيد الشركة') { part.netCo = v; side = ''; }
+    else if (t === 'رصيد البنك') { part.bank = v; side = 'bank'; } else if (t === 'صافي رصيد البنك') { part.netBank = v; side = ''; }
+    else if (v != null && v !== 0) { if (!side) { if (t && part.netBank === undefined) fail('بند خارج قسمي الشركة والبنك في الملخص: ' + t.slice(0, 60)); } else (side === 'co' ? co : bk).push({ text: t, amt: v, ref }); }
+  }
+  if ([part.co, part.netCo, part.bank, part.netBank].some(v => v == null)) fail('الملخص ينقصه أحد الأرصدة: الشركة أو البنك أو الصافي');
+  const near = (a, b) => Math.abs(a - b) <= TOL, add = l => l.reduce((s, x) => s + x.amt, 0);
+  if (!near(part.co + add(co), part.netCo) || !near(part.bank + add(bk), part.netBank)) fail('مجموع بنود الملخص لا يساوي الصافي المكتوب فيه');
+  if (!near(part.netCo, part.netBank)) fail('ملف المطابقة نفسه فيه فرق بين صافي الشركة وصافي البنك');
+  if (!near(part.bank, bank.close)) fail('رصيد البنك في الملخص لا يساوي آخر رصيد في كشف البنك');
+  if (!near(part.co, book.close)) fail('رصيد الشركة في الملخص لا يساوي آخر رصيد في كشف الشركة');
+
+  const used = new Set(), carry = [];
+  const take = (list, amt, t) => { const c = list.filter(x => !used.has(x.id) && x.amt === amt && x[list === bank.rows ? 'desc' : 'memo'] === t); if (c[0]) used.add(c[0].id); return c[0]; };
+  // تسوية على رصيد الشركة: حركة في البنك لم تُقيد
+  co.forEach((x, i) => {
+    const row = take(bank.rows, x.amt, x.text);
+    carry.push(row ? Object.assign({}, row) : { side: 'bank', id: 'd:base:' + i, line: 0, txn: cutoff, date: cutoff, amt: x.amt, bal: null, carriedDiff: true, desc: (x.ref ? x.ref + ' ' : '') + x.text });
+  });
+  // تسوية على رصيد البنك: قيد في الشركة لم يظهر في البنك
+  bk.forEach(x => {
+    const row = take(book.rows, x.amt, x.text);
+    if (!row) fail('لم أجد في كشف الشركة القيد المذكور في الملخص: ' + x.text.slice(0, 80) + ' (' + (x.amt / 1000).toFixed(3) + ')');
+    carry.push(Object.assign({}, row));
+  });
+  const eff = carry.reduce((s, x) => s + (x.side === 'bank' ? x.amt : -x.amt), 0);
+  const state = {
+    base: true, cutoff, bankBal: part.bank, bookBal: part.co, residue: part.bank - part.co - eff, carry,
+    seen: bank.rows.map(x => x.id).concat(book.rows.map(x => x.id)), seenBook: book.rows.map(looseKey),
+    lately: book.rows.filter(x => x.date > cutoff - 60).map(x => ({ id: x.id, num: x.num, date: x.date, amt: x.amt })),
+    learned: {}, open: carry.length, notes: {}, account: bank.account, org: book.org, title: book.title, file: name || '',
+    items: co.map(x => ({ side: 'co', ref: x.ref, text: x.text, amt: x.amt })).concat(bk.map(x => ({ side: 'bank', ref: x.ref, text: x.text, amt: x.amt })))
+  };
+  return state;
+}
+
+const api = { readAccountant, PROFILE, detect, readBank, mergeBank, readBook, reconcile, approve, milli, day, iso, fromIso, fmtDay, sum, TOL, VISA_TID, LINK_TID };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);

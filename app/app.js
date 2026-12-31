@@ -55,11 +55,12 @@ async function take(files) {
       const d = draft();
       for (const kind of ['bank', 'book']) {
         const src = found.find(x => x.kind === kind); if (!src) continue;
-        const data = kind === 'bank' ? E.readBank(src) : E.readBook(src); data.file = f.name;
+        let data = kind === 'bank' ? E.readBank(src, f.name) : E.readBook(src); data.file = f.name;
         if (kind === 'bank' && data.account && last() && last().account && last().account !== data.account) throw Object.assign(new Error('الكشف لحساب مختلف: ' + data.account), { user: true });
         if (kind === 'book' && data.title && OTHER.test(data.title)) throw Object.assign(new Error('السجل ليس لحساب ' + BK + '، عنوانه: ' + data.title), { user: true });
         if (kind === 'book' && wrongCo(data.org)) throw Object.assign(new Error('هذا السجل يخص شركة أخرى: ' + data.org), { user: true });
         if (kind === 'book') d.newBook = true;
+        if (kind === 'bank' && d.bank) data = E.mergeBank(d.bank, data); // أكثر من كشف: يُدمج ولا يحل محل السابق
         d[kind] = data; // القرارات اليدوية تبقى، لأن رقم كل حركة ثابت مهما أُعيد تصدير الملف
       }
     } catch (e) { error += (error ? '\n' : '') + f.name + ': ' + (e.user ? e.message : 'تعذّر فتح الملف. تأكد أنه ملف إكسل سليم وغير محمي بكلمة مرور'); if (!e.user) console.error(e); }
@@ -71,6 +72,31 @@ async function take(files) {
 function suggest(d) {
   const t = Math.max(...d.bank.rows.map(r => r.txn)), b = Math.max(...d.book.rows.map(r => r.date));
   return Math.min(t - 1, b);
+}
+/* مطابقة رئيس الحسابات تُثبَّت أول مطابقة معتمدة كما هي، وما بعدها يبدأ منها */
+function pickBase() { const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx,.xlsm,.xls'; i.onchange = () => useBase(i.files[0]); i.click(); }
+async function useBase(f) {
+  if (!f || S.history.length || !can.approve || busy) return;
+  error = '';
+  let st;
+  try {
+    await lib('app/lib/xlsx-0.20.3.min.js', 'XLSX');
+    st = E.readAccountant(XLSX, XLSX.read(await f.arrayBuffer(), { cellFormula: true, sheetStubs: true, raw: true }), f.name);
+    const not = m => { throw Object.assign(new Error(m), { user: true }); };
+    if (st.title && OTHER.test(st.title)) not('هذه المطابقة ليست لحساب ' + BK + '، عنوان السجل: ' + st.title);
+    if (wrongCo(st.org)) not('هذه المطابقة تخص شركة أخرى: ' + st.org);
+  } catch (e) { error = f.name + ': ' + (e.user ? e.message : 'تعذّر فتح الملف. تأكد أنه ملف إكسل سليم'); if (!e.user) console.error(e); render(); return; }
+  const ok = await ask('تثبيت مطابقة ' + E.fmtDay(st.cutoff) + ' أساساً', 'رصيد البنك ' + money(st.bankBal) + '، ورصيد نتسويت ' + money(st.bookBal) + '، وفيها ' + count(st.carry.length, 'بند معلق واحد', 'بندان معلقان', 'بنود معلقة', 'بنداً معلقاً') + ' تنتقل للمطابقة التالية. تُحفظ في سجل قسطاس كمطابقة معتمدة.', 'تثبيت');
+  if (!ok) return;
+  st.summary = { open: st.carry.length, left: 0, odd: 0, at: new Date().toLocaleDateString('en-GB'), by: user.name || '' };
+  st.draft = null;
+  if (!await locked(() => Store.approve(st, E.iso(st.cutoff)))) return;
+  S.history.push(st); S.draft = null; R = null; cut = ''; render(); scrollTo(0, 0); toast('ثُبّتت مطابقة رئيس الحسابات أساساً');
+}
+function baseCard(l) {
+  const li = x => '<li>' + esc((x.ref ? x.ref + '، ' : '') + x.text) + ': <span class="num">' + money(x.amt) + '</span></li>';
+  const part = (h, side) => { const L = l.items.filter(x => x.side === side); return L.length ? '<h3>' + h + '</h3><ul>' + L.map(li).join('') + '</ul>' : ''; };
+  return '<section class="digest full"><h2>الأساس: مطابقة رئيس الحسابات حتى ' + E.fmtDay(l.cutoff) + '</h2><ul><li>رصيد البنك ' + money(l.bankBal) + ' ريال</li><li>رصيد نتسويت ' + money(l.bookBal) + ' ريال</li></ul><details><summary>البنود المعلقة التي تتابَع (' + l.items.length + ')</summary>' + part('تسوية على رصيد نتسويت', 'co') + part('تسوية على رصيد البنك', 'bank') + '</details></section>';
 }
 function pickFiles(extra) { const i = document.createElement('input'); i.type = 'file'; i.multiple = !extra; i.accept = extra || '.xls,.xlsx,.xlsm,.csv,.html,.htm'; i.onchange = () => (extra ? restore(i.files[0]) : take([...i.files])); i.click(); }
 
@@ -249,7 +275,7 @@ function pastRows() {
     const li = (t, c, how) => '<li><div><b>' + esc(t.name) + '</b><span class="tag ' + c[1] + '">' + c[0] + '</span><p>' + esc(how) + '</p>' + (t.note ? '<p>الرد: ' + esc(t.note) + '</p>' : '') + '</div><span class="num' + (t.amt < 0 ? ' neg' : '') + '">' + money(t.amt) + '</span></li>';
     const part = (h, L) => (L.length ? '<h4>' + h + '</h4><ul>' + L.join('') + '</ul>' : '');
     return '<tr><td>' + D(p.cutoff) + '</td><td class="num">' + money(p.bankBal) + '</td><td class="num">' + money(p.bookBal) + '</td><td class="num">' + money(gap) + '</td><td>' +
-      (!x ? '' : ok ? '<b class="num">0.000</b> <span class="tag book">مطابقة</span>' : '<b class="num">' + money(sumOf(x.left) + x.odd) + '</b><span class="sub">' + (x.left.length ? count(x.left.length, 'بند واحد', 'بندان', 'بنود', 'بنداً') + ' بلا معالجة' : 'فرق غير معروف السبب') + '</span>') + '</td><td>' +
+      (p.base ? '<b>رئيس الحسابات</b><span class="sub">' + count(p.carry.length, 'بند معلق واحد', 'بندان معلقان', 'بنود معلقة', 'بنداً معلقاً') + ' للمطابقة التالية</span>' : !x ? '' : ok ? '<b class="num">0.000</b> <span class="tag book">مطابقة</span>' : '<b class="num">' + money(sumOf(x.left) + x.odd) + '</b><span class="sub">' + (x.left.length ? count(x.left.length, 'بند واحد', 'بندان', 'بنود', 'بنداً') + ' بلا معالجة' : 'فرق غير معروف السبب') + '</span>') + '</td><td>' +
       (!x ? '' : (x.done.length ? 'عولج ' + x.done.length + ' من ' + (x.done.length + x.left.length) : x.left.length ? 'لم يُعالج شيء بعد' : 'لا تحتاج') + '<br><button class="link" data-log="' + p.cutoff + '" aria-expanded="' + open + '">' + (open ? 'إخفاء' : 'عرض التفاصيل') + '</button>') + '</td><td>' + esc(p.summary.by || '') + '<span class="sub">' + esc(p.summary.at) + '</span></td><td>' + (p.draft ? '<button class="link" data-past="' + i + '">فتح</button>' : '') + '</td><td>' + (end ? (i && x && !ok && can.work ? '<button class="btn small" data-a="renew">حدّث بعد المعالجة</button><br>' : '') + (can.approve ? '<button class="link" data-a="undo">إلغاء الاعتماد</button>' : '') : '') + '</td></tr>' +
       (open && x ? '<tr class="detail"><td colspan="9"><div class="log">' + part('بلا معالجة', x.left.map(t => li(t, ['باقٍ', 'bad'], t.text))) + part('المعالجات', x.done.map(t => li(t, ['تمت', 'book'], t.cure))) + part('فرق وقت فقط، لا يحتاج معالجة', x.time.map(t => li(t, ['فرق وقت', 'warn'], t.text))) + (x.odd ? '<p>فرق غير معروف السبب: ' + M(x.odd) + '</p>' : '') + '<p>الفارق بين الرصيدين ' + M(gap) + '، منه ' + M(gap - sumOf(x.left) - x.odd) + ' فرق وقت' + (x.done.length > (p.fixed || []).length ? ' وبنود عولجت بعدها' : '') + ' وكسور بسيطة.</p></div></td></tr>' : '');
   }).reverse().join('');
@@ -263,6 +289,7 @@ async function renew() {
   view.tab = 'home'; view.st = ''; view.open.clear(); save(); render(); scrollTo(0, 0);
 }
 function digestCard() {
+  if (last() && last().base) return baseCard(last());
   const d = onLast(digest); if (!d) return '';
   return '<section class="digest ' + (d.ok ? 'full' : 'part') + '"><h2>' + esc(d.head) + '</h2><ul>' + d.L.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' + alertBox(d.al) + '<div class="row"><button class="btn main" data-past="' + (S.history.length - 1) + '">' + (d.n ? 'افتح الناقص وتابعه' : 'افتح المطابقة') + '</button><button class="btn" data-a="digest">أرسل الملخص</button></div></section>';
 }
@@ -280,14 +307,18 @@ function render() {
 }
 function start() {
   const d = S.draft || {}, l = last();
-  const face = (k, title, how) => '<button class="face ' + k + '" data-a="pick"><b>' + title + '</b><span>' + how + '</span>' + (d[k] ? '<span class="got">' + esc(d[k].file) + '<br>' + d[k].rows.length + ' حركة، من ' + D(Math.min(...d[k].rows.map(r => k === 'bank' ? r.txn : r.date))) + ' إلى ' + D(Math.max(...d[k].rows.map(r => k === 'bank' ? r.txn : r.date))) + '</span>' : '') + '</button>';
+  const names = x => (x.files || [{ name: x.file }]).map(f => esc(f.name) + (x.files && x.files.length > 1 ? ' (' + D(f.from) + ' إلى ' + D(f.to) + ')' : '')).join('<br>') + (x.dups ? '<br>' + x.dups + ' حركة مكررة بين الملفات حُسبت مرة واحدة' : '');
+  const face = (k, title, how) => '<button class="face ' + k + '" data-a="pick"><b>' + title + '</b><span>' + how + '</span>' + (d[k] ? '<span class="got">' + names(d[k]) + '<br>' + d[k].rows.length + ' حركة، من ' + D(Math.min(...d[k].rows.map(r => k === 'bank' ? r.txn : r.date))) + ' إلى ' + D(Math.max(...d[k].rows.map(r => k === 'bank' ? r.txn : r.date))) + '</span>' : '') + '</button>';
   const rd = d.redo, stay = rd && !d.newBook;
   if (!can.work) return digestCard() + (S.history.length ? '' : '<p class="empty">لا توجد مطابقات معتمدة لهذا الحساب بعد.</p>') + history();
-  let h = rd ? '<section class="start"><h2>تحديث مطابقة ' + E.fmtDay(rd) + ' بعد المعالجة</h2><p class="lead">بعد تسجيل البنود في نتسويت، صدّر سجل نتسويت من جديد من ' + E.fmtDay(before() ? before().cutoff + 1 : rd) + ' حتى اليوم، وارفعه هنا. كشف البنك محفوظ، فلا ترفعه مرة ثانية. المطابقة المعتمدة تبقى كما هي حتى تعتمد التحديث.</p><p class="lead"><button class="link" data-a="norenew">إلغاء التحديث</button></p><div class="faces">' + face('book', 'سجل نتسويت', stay ? 'هذا السجل القديم. اضغط هنا وارفع الجديد' : 'السجل الجديد جاهز') + face('bank', 'كشف ' + BK, 'محفوظ من المطابقة المعتمدة') + '</div>' : digestCard() + '<section class="start"><h2>' + (l ? 'مطابقة جديدة بعد ' + E.fmtDay(l.cutoff) : 'ارفع الملفين لبدء أول مطابقة') + '</h2><p class="lead">' + (l ? 'مضى عليها ' + count(Math.max(0, today() - l.cutoff), 'يوم واحد', 'يومان', 'أيام', 'يوماً') + '. للمطابقة التالية صدّر الملفين من ' + E.fmtDay(l.cutoff + 1) + ' حتى اليوم، ولا يضر أن يشملا أياماً أقدم. ' : '') + 'اسحب الملفين معاً إلى أي مكان في الصفحة، والنظام يعرف كل ملف من محتواه.</p><div class="faces">' +
+  let h = rd ? '<section class="start"><h2>تحديث مطابقة ' + E.fmtDay(rd) + ' بعد المعالجة</h2><p class="lead">بعد تسجيل البنود في نتسويت، صدّر سجل نتسويت من جديد من ' + E.fmtDay(before() ? before().cutoff + 1 : rd) + ' حتى اليوم، وارفعه هنا. كشف البنك محفوظ، فلا ترفعه مرة ثانية. المطابقة المعتمدة تبقى كما هي حتى تعتمد التحديث.</p><p class="lead"><button class="link" data-a="norenew">إلغاء التحديث</button></p><div class="faces">' + face('book', 'سجل نتسويت', stay ? 'هذا السجل القديم. اضغط هنا وارفع الجديد' : 'السجل الجديد جاهز') + face('bank', 'كشف ' + BK, 'محفوظ من المطابقة المعتمدة') + '</div>' : digestCard() + '<section class="start"><h2>' + (l ? 'مطابقة جديدة بعد ' + E.fmtDay(l.cutoff) : 'ارفع الملفين لبدء أول مطابقة') + '</h2><p class="lead">' + (l && l.base ? 'صدّر كشف البنك من ' + E.fmtDay(l.cutoff + 1) + ' حتى اليوم، وسجل نتسويت من ' + E.fmtDay(E.fromIso(E.iso(l.cutoff).slice(0, 8) + '01')) + ' حتى اليوم ليظهر أي قيد أُدخل أو عُدّل بتاريخ سابق. ' : l ? 'مضى عليها ' + count(Math.max(0, today() - l.cutoff), 'يوم واحد', 'يومان', 'أيام', 'يوماً') + '. للمطابقة التالية صدّر الملفين من ' + E.fmtDay(l.cutoff + 1) + ' حتى اليوم، ولا يضر أن يشملا أياماً أقدم. ' : '') + 'اسحب الملفات معاً إلى أي مكان في الصفحة، والنظام يعرف كل ملف من محتواه. البنك لا يصدّر أكثر من 30 يوماً؟ ارفع عدة كشوف، وهو يدمجها ولا يكرر الحركات.</p><div class="faces">' +
     face('book', 'سجل نتسويت', 'تقرير Register لحساب ' + BK + '، مصدّر إلى إكسل') + face('bank', 'كشف ' + BK, (X0.bank === 'muscat' ? 'كشف My Transactions من موقع البنك، مصدّر إلى إكسل' : 'كشف الحساب من موقع البنك بصيغة إكسل، وليس PDF')) + '</div>';
+  if (!l && can.approve) h += '<p class="lead">عندك مطابقة سابقة أعدّها رئيس الحسابات؟ <button class="btn" data-a="base">ثبّتها أساساً</button></p>';
+  if (d.bank && !rd) h += '<p class="lead"><button class="link" data-a="nobank">إزالة كشوف البنك المرفوعة</button></p>';
+  if (d.bank && d.bank.gaps && d.bank.gaps.length) h += '<div class="err" role="alert">' + d.bank.gaps.slice(0, 5).map(esc).join('<br>') + '</div>';
   if (error) h += '<div class="err" role="alert">' + esc(error) + '</div>';
   if (rd) h += '<div class="go"><button class="btn main" data-a="begin"' + (stay ? ' disabled' : '') + '>حدّث المطابقة</button><span class="hint">' + (stay ? 'ارفع سجل نتسويت الجديد أولاً.' : 'ستظهر النتيجة أولاً، ثم تعتمدها.') + '</span></div>';
-  else if (d.bank && d.book) h += '<div class="go"><label>المطابقة حتى تاريخ<input type="date" id="cut" value="' + cut + '"></label><button class="btn main" data-a="begin">ابدأ المطابقة</button><span class="hint">اخترنا آخر يوم مكتمل. تسوية الفيزا تظهر في كشف البنك في اليوم التالي، لذلك صدّر الكشف حتى يوم أو يومين بعد الإقفال.</span></div>';
+  else if (d.bank && d.book) h += '<div class="go"><label>المطابقة حتى تاريخ<input type="date" id="cut" value="' + cut + '"></label><button class="btn main" data-a="begin">ابدأ المطابقة</button><span class="hint">اخترنا آخر يوم مكتمل. تسوية الفيزا تظهر في كشف البنك في اليوم التالي، لذلك صدّر الكشف حتى يوم أو يومين بعد الإقفال.</span></div>' + lastMove(d.bank, cut ? E.fromIso(cut) : NaN);
   h += '</section>';
   return h + history();
 }
@@ -353,6 +384,14 @@ function result() {
     (acc ? '<nav class="subtabs">' + sub.map(t => '<button aria-pressed="' + (view.tab === t[0]) + '" data-tab="' + t[0] + '">' + t[1] + (t[2] !== undefined ? '<em>' + t[2] + '</em>' : '') + '</button>').join('') + '<button data-a="xlsx2">تقرير تفصيلي إكسل</button></nav>' : '') +
     '<div class="pane">' + ({ home: paneHome, list: paneList, sum: paneSum, todo: paneTodo, mach: paneMach, match: paneMatch, fees: paneFees, prior: panePrior }[view.tab])() + '</div>';
 }
+/* آخر حركة بنك تدخل في المطابقة: ليعرف المستخدم أين يقف بالضبط */
+function lastMove(bk, c) {
+  const rs = bk && !isNaN(c) ? bk.rows.filter(r => r.date <= c) : [];
+  if (!rs.length) return '<p class="lead" id="lastmv">لا توجد حركة بنك حتى هذا التاريخ.</p>';
+  const day = Math.max(...rs.map(r => r.date)), same = rs.filter(r => r.date === day), r = same[same.length - 1];
+  const ref = (r.desc.match(/\b(?=[A-Z]*\d)(?:LFT|FT|BD|POS|ATM|CDM)[A-Z0-9]{6,}\b/g) || []).pop();
+  return '<p class="lead" id="lastmv">آخر حركة بنك داخل المطابقة، يوم ' + D(r.date) + (r.txn !== r.date ? ' (ظهرت في الكشف يوم ' + D(r.txn) + ')' : '') + ': ' + (r.amt < 0 ? 'خرج ' : 'دخل ') + '<b class="num">' + money(Math.abs(r.amt)) + '</b>' + (ref ? '، رقمها <span dir="ltr">' + esc(ref) + '</span>' : '') + '، والرصيد بعدها <b class="num">' + money(r.bal) + '</b>. عدد حركات ذلك اليوم ' + same.length + '.<span class="sub" dir="auto">' + esc(r.desc) + '</span></p>';
+}
 /* من أين جاء رصيد البنك: آخر سطر يخص التاريخ في الكشف، ناقص ما دخل بينه من أيام لاحقة */
 function source() {
   const bk = doc().bank, rs = bk.rows, i = rs.reduce((p, r, n) => (r.date <= R.cutoff ? n : p), -1), end = rs[i], mix = i < 0 ? [] : rs.slice(0, i).filter(r => r.date > R.cutoff);
@@ -378,7 +417,7 @@ function paneHome() {
     (past >= 0 ? '<p class="state">معتمدة ومحفوظة في قسطاس</p>' : '<p class="state">لم تُعتمد بعد. ' + (can.approve ? 'إذا كانت النتيجة صحيحة فاضغط «اعتماد المطابقة» في الأعلى، فتُحفظ في قسطاس.' : 'صلاحيتك لا تشمل الاعتماد. صدّرها إلى إكسل وأرسلها لمن يعتمد.') + '</p>') + (latest() ? '<button class="btn" data-a="digest">أرسل الملخص</button>' : '') + '</section>' + (latest() ? alertBox(alerts()) : '');
   h += '<ol class="path"><li><small>' + (past >= 0 ? 'المطابقة التي قبلها' : 'آخر مطابقة معتمدة') + '</small><b>' + (R.first ? (past >= 0 ? 'لا توجد' : 'لا توجد بعد') : D(R.start - 1)) + '</b></li><li><small>' + (past >= 0 ? 'هذه المطابقة حتى' : 'وصلنا الآن إلى') + '</small><b>' + upto + '</b></li><li><small>الناقص في هذه الفترة</small><b>' + (act.length ? bnd(act.length) : 'لا شيء') + '</b></li></ol>';
   h += '<div class="bridge"><div class="end book"><small>الرصيد في نتسويت</small><b class="num">' + money(R.bookBal) + '</b></div><div class="mid"><small>الفرق بينهما</small><b class="num">' + money(diff) + '</b><span>' + (known ? (diff ? 'معروف سببه بالكامل، والتفصيل تحت' : 'لا يوجد فرق') : 'جزء منه غير معروف السبب') + '</span></div><div class="end bank"><small>الرصيد في البنك</small><b class="num">' + money(R.bankBal) + '</b></div></div>';
-  h += source();
+  h += lastMove(doc().bank, R.cutoff) + source();
   h += '<div class="why"><section><header><h3>الناقص والمطلوب منك</h3>' + (past > 0 && latest() && act.length && can.work ? '<button class="btn small" data-a="renew">سجّلتها في نتسويت؟ حدّث المطابقة</button>' : '') + '</header>' + (act.length ? senders() + '<ul>' + act.map(item).join('') + '</ul>' : '<p class="none">لا شيء. كل حركات البنك مسجلة في نتسويت.</p>') + (done.length ? '<details class="done"><summary>' + count(done.length, 'بند واحد كان ناقصاً واكتمل', 'بندان كانا ناقصين واكتملا', 'بنود كانت ناقصة واكتملت', 'بنداً كانت ناقصة واكتملت') + '</summary><ul>' + done.map(g => '<li><div><b>' + esc(subject(g)) + '</b><p>' + (g.book[0] ? 'سُجل في السند ' + esc(g.book[0].num) + ' يوم ' + D(g.book[0].date) : esc(g.why)) + '</p></div><span class="num">' + money(E.sum(g.bank.length ? g.bank : g.book)) + '</span></li>').join('') + '</ul></details>' : '') + '</section>' +
     '<section><header><h3>فرق وقت، لا يحتاج منك شيئاً</h3></header>' + (time.length ? '<ul>' + time.map(item).join('') + '</ul>' : '<p class="none">لا يوجد.</p>') + '</section>' +
     (small ? '<p class="rest"><span>كسور بسيطة، لأن البنك يحسب بثلاث خانات</span><span class="num">' + money(small) + '</span></p>' : '') +
@@ -687,6 +726,8 @@ document.addEventListener('click', async e => {
     case 'approve': approve(); break;
     case 'undo': undo(); break;
     case 'renew': renew(); break;
+    case 'base': pickBase(); break;
+    case 'nobank': S.draft.bank = null; error = ''; save(); render(); break;
     case 'norenew': S.draft = null; cut = ''; error = ''; save(); render(); break;
     case 'backup': backup(); break;
     case 'restore': pickFiles('.json'); break;
@@ -697,7 +738,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'cut') cut = t.value;
+  if (t.id === 'cut') { cut = t.value; const m = $('#lastmv'); if (m) m.outerHTML = lastMove(S.draft.bank, cut ? E.fromIso(cut) : NaN); }
   else if (t.id === 'q') { view.q = t.value; $('#mlist').innerHTML = matchList(); }
   else if (t.id === 'mq') { view.q = t.value; $('#moves').innerHTML = moves(); }
   else if (t.id === 'from' || t.id === 'to') { view[t.id] = /^20\d\d-/.test(t.value) ? t.value : ''; $('#moves').innerHTML = moves(); }
