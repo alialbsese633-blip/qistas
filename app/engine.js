@@ -457,6 +457,13 @@ function run(input, feeBy) {
   oneToOne(-5, 5, ['other']);
   oneToOne(4, 5, ['visa', 'link']);
 
+  // قيد أُدخل متأخراً (مثل تسوية العهدة) لكن بيانه يذكر تاريخ الحركة: يُقبل إن كان الوحيد من الطرفين
+  {
+    const at = (k, b) => k.date - b.date > 5 && Math.abs(k.amt - b.amt) <= TOL && k.memoDates.some(d => Math.abs(d - b.txn) <= 1 || Math.abs(d - b.date) <= 1);
+    const ks = K.filter(r => isFree(r) && r.kind === 'other' && !r.carried), bs = B.filter(r => single(r) && !r.carriedDiff);
+    ks.forEach(k => { const c = bs.filter(b => at(k, b)); if (c.length === 1 && ks.filter(x => at(x, c[0])).length === 1) add('single', c, [k], 'sure', 'القيد يذكر تاريخ الحركة، وأُدخل بعدها'); });
+  }
+
   // حوالة خارجية SWIFT تصل بفارق صرف بسيط عن المبلغ المقيد
   B.filter(b => single(b) && b.cat === 'swift').forEach(b => { const c = K.filter(k => isFree(k) && k.kind === 'other' && k.type === 'Payment' && near(k, b, 1) && Math.abs(k.amt - b.amt) <= Math.abs(b.amt) * 0.01); if (c.length === 1) add('near', [b], c, 'diff', 'حوالة خارجية بفارق صرف'); });
 
