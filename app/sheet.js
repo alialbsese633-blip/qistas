@@ -36,10 +36,16 @@ function model(E, R, doc, opt) {
     const no = String(+x[1]), k = doc.book.rows.find(r => r.amt === -b.amt && r.memo.includes(no));
     return 'شيك راجع رقم ' + no + (k ? ': قُيد قبضه بالسند ' + k.num + ' ولم يُعكس' : '، لم أجد قيد قبضه');
   };
-  const unknown = b => b.carriedDiff ? 'فرق من مطابقة سابقة لم يُصحح' : bounced(b) || (b.amt > 0 ? 'غير معروف المصدر'
-    : /^ATM Cash Withdr/i.test(b.desc) ? 'سحب نقدي من الصراف، لم يُقيد على عهدة ' + holder
-    : /^POS /i.test(b.desc) ? 'شراء ببطاقة الشركة، لم يُقيد على عهدة ' + holder
-    : /^(Mobile )?Transfer/i.test(b.desc) ? 'تحويل صادر لم يُقيد في نتسويت، يلزم معرفة سببه' : 'غير معروفة سبب الدفع');
+  /* كل حركة غير مسجلة تبدأ بما حدث للمال: دخل حسابنا أو خرج منه، ثم نوعها */
+  const unknown = b => {
+    if (b.carriedDiff) return 'فرق من مطابقة سابقة لم يُصحح';
+    if (bounced(b)) return bounced(b);
+    if (b.amt > 0) return 'دخلت في حسابنا، ولم نعرف صاحبها بعد';
+    const kind = /^ATM Cash Withdr/i.test(b.desc) ? 'سحب نقدي من الصراف على عهدة ' + holder
+      : /^POS /i.test(b.desc) ? 'شراء ببطاقة الشركة على عهدة ' + holder
+      : /^(Mobile )?Transfer/i.test(b.desc) ? 'تحويل صادر، يلزم معرفة سببه' : 'يلزم معرفة سببها';
+    return 'خرجت من حسابنا ولم تُقيد: ' + kind;
+  };
   const waiting = (g, k) => (g.dup || /مكرر/.test(g.title || '') ? 'قد يكون مكرراً، يُراجع' : k.amt < 0 ? 'لم يُصرف من البنك بعد' : 'لم يظهر في البنك بعد');
   R.groups.forEach(g => {
     const bi = g.bank.filter(bankIn), bo = g.bank.filter(b => !bankIn(b)), ki = g.book.filter(k => bookIn(k) && !k.pre), ko = g.book.filter(k => !bookIn(k));
