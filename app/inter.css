@@ -64,3 +64,16 @@ body:has(.dock) .toast{bottom:110px}
 .files li span{overflow-wrap:anywhere}
 .files small{display:block;opacity:.75}
 @media (max-width:700px){.files{grid-template-columns:1fr}}
+
+/* بوكينج: قيد التسوية والمتابعة */
+.entries,.carried{list-style:none;margin:0;padding:0}
+.entries li,.carried li{padding:12px 22px;border-top:1px solid var(--line)}
+.entries li{display:grid;grid-template-columns:1fr auto;gap:8px 16px;align-items:baseline}
+.entries .fix{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px 16px}
+.entries label,.entry-foot label{display:grid;gap:3px;font-size:13px;color:var(--mute)}
+.entries input,.entries select,.entry-foot input{font:inherit;color:var(--ink);padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);min-width:200px}
+.entry-foot{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:end;padding:14px 22px;margin-top:14px}
+.entry-foot .miss{flex-basis:100%;margin:0}
+.digest p{margin:0}
+.why .carried li{display:block}.why .entries li{display:grid}
+@media (max-width:640px){.entries input,.entries select{min-width:0;width:100%}.entries .fix label{flex:1 1 100%}}

@@ -63,9 +63,13 @@ function assign(left, cands) {
   left.forEach((x, i) => { const free = cands[i].find(e => !owner.has(e)); if (free) { owner.set(free, i); mine.set(i, free); } else grow(i, new Set()); });
   return mine;
 }
-function reconcile(bookings, ledger) {
+const sig = e => [e.doc, R.plain(e.name || ''), e.net].join('|');
+// بيان النظام قد يُقطع قبل «لحين رد بوكنج»، فنكتفي أيضاً بعدم حضور سُجّل بالخطأ
+const WAIT = /لحين رد|بانتظار رد|عدم حضور.*بالخط/;
+function reconcile(bookings, ledger, prev) {
   const from = Math.min(...bookings.map(b => b.arrive)), to = Math.max(...bookings.map(b => b.arrive));
-  const E = ledger.map(r => ({ doc: r.doc, date: r.date, name: r.name || '', memo: r.memo || '', net: r.net, type: r.type || '', used: '' })).filter(e => e.net);
+  const done = new Map(); ((prev && prev.used) || []).forEach(k => done.set(k, (done.get(k) || 0) + 1));
+  const E = ledger.map(r => ({ doc: r.doc, date: r.date, name: r.name || '', memo: r.memo || '', net: r.net, type: r.type || '', used: '' })).filter(e => { if (!e.net) return false; const k = sig(e), n = done.get(k); if (n) { done.set(k, n - 1); return false; } return true; }); // ما استُهلك في مطابقة معتمدة لا يعود
   const res = bookings.slice().sort((a, b) => a.arrive - b.arrive || (a.no < b.no ? -1 : 1)).map(b => ({ b, hits: [], way: '', state: '', notes: [] }));
   const byNo = new Map(res.map(x => [x.b.no, x]));
   const take = (x, e, way) => { e.used = x.b.no; x.hits.push(e); if (!x.way) x.way = way; };
@@ -76,6 +80,16 @@ function reconcile(bookings, ledger) {
     const p = E.find(e => !e.used && e.net === -n.net && e.date <= n.date && (cited.includes(e.doc.toUpperCase()) || e.name && e.name === n.name && !nums(n).length));
     if (p && !n.used) { p.used = n.used = 'عكس'; p.pair = n; n.pair = p; }
   });
+  // 0ب) ما بقي معلقاً من المطابقة المعتمدة: يُطابق قيده قبل أن يأخذه حجز من هذا الشهر
+  const carry = ((prev && prev.pending) || []).map(p => {
+    const c = Object.assign({}, p, { hit: null });
+    if (p.kind === 'missing' || p.kind === 'diff') {
+      const want = p.need, up = e => !e.used && Math.sign(e.net) === Math.sign(want);
+      const e = E.find(e => up(e) && nums(e).includes(p.no)) || E.find(e => up(e) && !nums(e).length && Math.abs(e.net - want) <= TOL && likeness(p.guest, e.name) >= 0.5);
+      if (e) { e.used = 'معلق'; c.hit = e; }
+    } else if (p.kind === 'extra') { const e = E.find(e => sig(e) === p.sig); if (e && e.pair) c.hit = e.pair; }
+    return c;
+  });
   // 1) رقم الحجز مكتوب في البيان، مهما كان تاريخ القيد
   E.forEach(e => { if (e.used) return; const x = nums(e).map(n => byNo.get(n)).find(Boolean); if (x) take(x, e, 'رقم الحجز'); });
   const open = () => res.filter(x => !x.hits.length && x.b.fee);
@@ -84,6 +98,10 @@ function reconcile(bookings, ledger) {
   const gap = (x, e) => Math.abs(e.date - x.b.arrive) + (e.date < x.b.arrive ? 0.5 : 0);
   // 2) الاسم والمبلغ
   match(open(), (x, e) => Math.abs(e.net - x.b.fee) <= TOL && e.date >= x.b.arrive - 7 && gap(x, e) <= 45 && likeness(x.b.guest, e.name) >= 0.5, (x, e) => gap(x, e) - likeness(x.b.guest, e.name) * 10, 'اسم ومبلغ');
+  carry.filter(c => !c.hit && c.kind === 'missing' && c.arrive != null).forEach(c => {
+    const L = E.filter(e => !e.used && e.net > 0 && !PAY.test(R.norm(e.type)) && !nums(e).length && Math.abs(e.net - c.need) <= TOL && e.date >= c.arrive - 2 && e.date <= Math.max(c.arrive, c.leave || c.arrive) + 3);
+    if (L.length === 1) { L[0].used = 'معلق'; c.hit = L[0]; c.byAmount = true; }
+  });
   // 3) المبلغ وحده: الاسم في النظام قد يكون بالعربي أو باسم شخص آخر، فالتاريخ قريب من الإقامة
   match(open(), (x, e) => Math.abs(e.net - x.b.fee) <= TOL && e.date >= x.b.arrive - 2 && e.date <= Math.max(x.b.arrive, x.b.leave || x.b.arrive) + 3, gap, 'مبلغ');
   // 4) الاسم نفسه ومبلغ مختلف
@@ -119,9 +137,78 @@ function reconcile(bookings, ledger) {
     system: sum(res, x => x.system), extra: sum(extra, e => e.net), earlier: sum(earlier, e => e.net)
   };
   totals.ok = totals.booking === totals.system + totals.missing + totals.diff + totals.round + sum(res.filter(x => x.state === 'بلا عمولة'), x => x.diff);
+  // عكس في هذا الشهر لقيد من شهر سابق، وعكس بعد الشهر لقيد منه
+  const back = E.filter(e => e.used === 'عكس' && e.net < 0 && e.date >= from && e.date <= to && e.pair.date < from);
+  // عكس مؤقت ينتظر رد بوكينج: يبقى تحت المتابعة حتى يأتي قيد جديد يعيد العمولة
+  const all = ledger.map(r => ({ doc: r.doc, date: r.date, name: r.name || '', memo: r.memo || '', net: r.net }));
+  const waiting = all.filter(e => e.net < 0 && WAIT.test(R.norm(e.memo)));
+  ((prev && prev.waits) || []).forEach(w => { if (!waiting.some(e => sig(e) === sig(w))) waiting.push(w); });
+  const watch = waiting.filter(e => !all.some(p => p.net === -e.net && p.date > e.date && (nums(p).some(n => nums(e).includes(n)) || p.name && p.name === e.name)));
   const count = s => res.filter(x => x.state === s).length;
-  return { from, to, rows: res, extra, earlier, reversed, payments, later, totals, count: { all: res.length, ok: count('مطابق'), late: count('سُويت لاحقاً'), diff: count('فرق مبلغ'), missing: count('لم تقيد'), zero: count('بلا عمولة'), extra: extra.length } };
+  return { from, to, rows: res, extra, earlier, reversed, payments, later, back, watch, carry, totals, count: { all: res.length, ok: count('مطابق'), late: count('سُويت لاحقاً'), diff: count('فرق مبلغ'), missing: count('لم تقيد'), zero: count('بلا عمولة'), extra: extra.length } };
 }
-const api = { readReport, reconcile, likeness, when, TOL };
+/* ---------- قيد التسوية ---------- */
+const AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const parts = n => { const d = new Date(n * 864e5); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() }; };
+const monthName = n => AR[parts(n).m] + ' ' + parts(n).y;
+const monthEnd = n => { const p = parts(n); return Date.UTC(p.y, p.m + 1, 0) / 864e5; };
+const r2 = v => Math.sign(v) * Math.round(Math.abs(v) / 10) * 10; // النظام يقيد خانتين
+const contract = s => (String(s).match(/RNSNS\d+/i) || [''])[0].toUpperCase();
+const money3 = v => (v / 1000).toFixed(3);
+const WHY = { return: 'تم عمل مرتجع على العقد، والحجز في بوكنج مسجّل مرة واحدة', dup: 'العمولة مقيدة مرتين لنفس الحجز', noshow: 'سُجّل عدم حضور في بوكنج بالخطأ - عكس لحين رد بوكنج على طلب التصحيح', cancel: 'الحجز غير موجود في تقرير بوكنج (ملغي أو لم يحضر)', other: '' };
+/* كل ما يحتاج قيداً: من هذا الشهر، وما بقي من قبله */
+function plan(res) {
+  const items = [];
+  const add = o => items.push(o);
+  res.carry.filter(c => !c.hit).forEach(c => add(Object.assign({}, c, { key: c.key, old: true, hit: undefined })));
+  res.rows.forEach(x => {
+    const base = { no: x.b.no, guest: x.b.guest, place: x.b.place, fee: x.b.fee, month: x.b.arrive, arrive: x.b.arrive, leave: x.b.leave };
+    if (x.state === 'لم تقيد') add(Object.assign(base, { key: 'm' + x.b.no, kind: 'missing', need: r2(x.b.fee), way: 'fee' }));
+    else if (x.state === 'فرق مبلغ') add(Object.assign(base, { key: 'd' + x.b.no, kind: 'diff', need: r2(x.diff), system: x.system, doc: x.hits.map(e => e.doc).join('، '), ref: contract(x.hits[0].memo), name: x.hits[0].name, way: 'fee' }));
+  });
+  res.extra.forEach(e => {
+    const twin = res.rows.find(x => x.hits.length && x.b.fee && likeness(x.b.guest, e.name) >= 0.5);
+    add({ key: 'x' + sig(e), kind: 'extra', sig: sig(e), need: e.net, doc: e.doc, date: e.date, name: e.name, guest: e.name, ref: contract(e.memo), place: twin ? twin.b.place : '', month: e.date, way: twin ? 'return' : '' });
+  });
+  return items;
+}
+const NAMES = { sales: '7001 - Sales : Sales Income Account', due: '6405 - مستحقات موقع بوكنج', staff: '375150 - سلف الموظفين' };
+/* سطران لكل بند. way: fee عمولة، staff على موظف، skip يبقى معلقاً، أو سبب العكس */
+function journal(items, choice, acc) {
+  const A = Object.assign({}, NAMES, acc), lines = [], left = [], need = [];
+  items.forEach(it => {
+    const c = choice[it.key] || {}, way = c.way !== undefined ? c.way : it.way, ref = String(c.ref !== undefined ? c.ref : it.ref || '').trim().toUpperCase(), place = String(c.place !== undefined ? c.place : it.place || '').trim(), emp = String(c.emp || '').trim(), why = String(c.why || '').trim(), when = monthName(it.month);
+    if (way === 'skip') { left.push(it); return; }
+    if (it.kind === 'extra' && (!way || way === 'other' && !why)) { need.push({ it, say: 'اختر سبب العكس' }); left.push(it); return; }
+    if (way === 'staff' && !emp) { need.push({ it, say: 'اكتب اسم الموظف' }); left.push(it); return; }
+    const amt = Math.abs(it.need), pair = (dr, cr, o) => { lines.push(Object.assign({ acc: dr, dr: amt, cr: 0 }, o), Object.assign({ acc: cr, dr: 0, cr: amt }, o)); };
+    const head = (ref || 'RNSNS_____') + ' ';
+    if (it.kind === 'extra') {
+      const reason = way === 'other' ? why : WHY[way];
+      pair(A.due, A.sales, { memo: head + 'عكس عمولة موقع بوكنج عن العقد رقم (قيد ' + it.doc + ') - ' + reason, name: it.name, pick: false, place, ref: [it.doc, ref].filter(Boolean).join(' / '), why: when + ': ' + reason });
+    } else if (way === 'staff') {
+      pair(A.staff, A.due, { memo: 'تحميل الموظف ' + emp + ' عمولة موقع بوكنج عن حجز رقم ' + it.no + ' - العميل ' + it.guest + ' لم يحضر ولم يُسجّل له عدم حضور في بوكنج', name: emp + ' (موظف)', pick: false, place, ref: it.no, why: when + ': لا يوجد حجز في النظام ولم يُسجّل عدم حضور في بوكنج - يتحملها الموظف' });
+    } else if (it.kind === 'diff') {
+      const o = { memo: head + 'تسوية فرق عمولة موقع بوكنج عن العقد رقم - حجز بوكنج رقم ' + it.no + ' - العمولة حسب بوكنج ' + money3(it.fee) + ' والمسجّل ' + money3(it.system) + ' (قيد ' + it.doc + ')', name: it.name, pick: false, place, ref: [it.no, ref].filter(Boolean).join(' / '), why: when + ': فرق بين عمولة بوكنج والمقيد' };
+      if (it.need > 0) pair(A.sales, A.due, o); else pair(A.due, A.sales, o);
+    } else {
+      pair(A.sales, A.due, { memo: head + 'موقع بوكنج عن العقد رقم - حجز بوكنج رقم ' + it.no + ' - عمولة لم تُسجّل في ' + when, name: 'يُختار من العقد (' + it.guest + ')', pick: true, place, ref: [it.no, ref].filter(Boolean).join(' / '), why: when + ': العمولة لم تُقيد في النظام' });
+    }
+  });
+  const sum = k => lines.reduce((s, l) => s + l[k], 0);
+  return { lines, left, need, dr: sum('dr'), cr: sum('cr') };
+}
+/* ما يُحفظ عند الاعتماد: القيود المستهلكة، وما بقي معلقاً */
+function record(res, items) {
+  const used = [];
+  res.rows.forEach(x => x.hits.forEach(e => used.push(sig(e))));
+  res.reversed.concat(res.back).forEach(e => { used.push(sig(e)); if (e.pair) used.push(sig(e.pair)); });
+  res.later.forEach(e => used.push(sig(e)));
+  res.carry.filter(c => c.hit).forEach(c => { used.push(sig(c.hit)); if (c.kind === 'extra') used.push(c.sig); });
+  const pending = items.map(({ old, hit, ...p }) => p);
+  const waits = res.watch.map(e => ({ doc: e.doc, date: e.date, name: e.name, memo: e.memo, net: e.net }));
+  return { used, pending, waits };
+}
+const api = { readReport, reconcile, likeness, when, plan, journal, record, sig, monthName, monthEnd, WHY, NAMES, TOL };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Booking = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -22,4 +22,23 @@ is('الباقي مصنف', [r.extra.map(e => e.doc), r.earlier.map(e => e.doc),
 is('المجاميع تساوي عمولة بوكينج', r.totals.ok, true);
 is('تواريخ', [B.when('1 نوفمبر 2026'), B.when('1 November 2026'), B.when('01/11/2026')], [D, D, D]);
 is('أسماء متقاربة', [B.likeness('Alhabsi Ahmed', 'CUS1 Alhasi Ahmed') >= 0.9, B.likeness('Ali', 'CUS2 Omar') >= 0.5], [true, false]);
+/* قيد التسوية، وما يُحفظ عند الاعتماد، والشهر التالي */
+const it = B.plan(r), key = k => it.find(x => x.kind === k);
+is('بنود القيد', it.map(x => x.kind), ['missing', 'diff', 'extra']);
+is('العمولة بخانتين', key('missing').need, 4000);
+const J0 = B.journal(it, {});
+is('قيد بلا حجز لا يُعكس دون سبب', [J0.need.length, J0.left.map(x => x.kind)], [1, ['extra']]);
+const J = B.journal(it, { [key('extra').key]: { way: 'dup' }, [key('missing').key]: { way: 'staff', emp: 'موظف وهمي' } });
+is('القيد متوازن', [J.dr, J.cr, J.lines.length], [11500, 11500, 6]);
+is('على الموظف', J.lines[0].acc, B.NAMES.staff);
+is('التحميل دون اسم موظف يمنع', B.journal(it, { [key('missing').key]: { way: 'staff' } }).need.length, 2);
+const rec = B.record(r, it), M = D + 30;
+const nx = B.reconcile([bk('7777777777', 'Next Month', 32, 4)],
+  [jv('J5', 5, 'CUS104 Ghost Person', 5.5), jv('J1', 0, 'CUS100 Salim Demo', 2.13), jv('N1', 31, 'CUS200 Other Name', 4, 'حجز بوكنج رقم 4444444444'), jv('N2', 31, 'CUS104 Ghost Person', -5.5, 'عكس (قيد J5) لحين رد بوكنج'), jv('N3', 33, 'CUS201 Next Month', 4)], rec);
+is('المعلق يُغلق بقيده ولا يأخذه حجز جديد', nx.carry.filter(c => c.hit).map(c => c.hit.doc), ['N1', 'N2']);
+is('ما استُهلك لا يعود، والشهر الجديد مطابق', [nx.rows[0].hits.map(e => e.doc), nx.extra.length, nx.totals.ok], [['N3'], 0, true]);
+is('الفرق الذي لم يُقيد يبقى', B.plan(nx).map(x => [x.kind, x.old]), [['diff', true]]);
+is('عكس مؤقت تحت المتابعة', nx.watch.map(e => e.doc), ['N2']);
+is('ويبقى محفوظاً للشهر الذي بعده', B.reconcile([bk('8888888888', 'Later', 62, 1)], [], B.record(nx, B.plan(nx))).watch.map(e => e.doc), ['N2']);
+is('اسم الشهر ونهايته', [B.monthName(D), B.monthEnd(D) - D], ['نوفمبر 2026', 29]);
 console.log('نجح ' + ok + '، فشل ' + bad); process.exit(bad ? 1 : 0);
