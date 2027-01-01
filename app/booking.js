@@ -23,7 +23,7 @@ const HEAD = {
   status: [/^الحاله/, /^status/], total: [/^اجمالي/, /^(final|total) (amount|price)/, /^amount$/, /^price$/], fee: [/^العموله/, /^مبلغ العموله/, /^commission( amount)?$/],
   cur: [/^العمله/, /^currency/], place: [/^اسم مكان/, /^property( name)?$/, /^البنايه/]
 };
-const shortPlace = s => R.plain(s).split(/\s*[-–]?\s*(?:ل?شقق )?(?:نسائم|Nassayem)/i)[0].trim() || R.plain(s).slice(0, 30);
+const shortPlace = s => R.plain(s).replace(/^(?:ل?شقق )?نسائم /, '').split(/\s*[-–]?\s*(?:ل?شقق )?(?:نسائم|Nassayem)/i)[0].trim() || R.plain(s).slice(0, 30);
 function readReport(XLSX, wb) {
   for (const name of wb.SheetNames) {
     const L = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' });
@@ -69,7 +69,7 @@ const WAIT = /لحين رد|بانتظار رد|عدم حضور.*بالخط/;
 function reconcile(bookings, ledger, prev) {
   const from = Math.min(...bookings.map(b => b.arrive)), to = Math.max(...bookings.map(b => b.arrive));
   const done = new Map(); ((prev && prev.used) || []).forEach(k => done.set(k, (done.get(k) || 0) + 1));
-  const E = ledger.map(r => ({ doc: r.doc, date: r.date, name: r.name || '', memo: r.memo || '', net: r.net, type: r.type || '', used: '' })).filter(e => { if (!e.net) return false; const k = sig(e), n = done.get(k); if (n) { done.set(k, n - 1); return false; } return true; }); // ما استُهلك في مطابقة معتمدة لا يعود
+  const E = ledger.map(r => ({ doc: r.doc, date: r.date, name: r.name || '', memo: r.memo || '', net: r.net, type: r.type || '', used: '' })).filter(e => { if (!e.net) return false; for (const k of [sig(e), e.doc.toUpperCase() + '|*|' + e.net]) { const n = done.get(k); if (n) { done.set(k, n - 1); return false; } } return true; }); // ما استُهلك في مطابقة معتمدة لا يعود
   const res = bookings.slice().sort((a, b) => a.arrive - b.arrive || (a.no < b.no ? -1 : 1)).map(b => ({ b, hits: [], way: '', state: '', notes: [] }));
   const byNo = new Map(res.map(x => [x.b.no, x]));
   const take = (x, e, way) => { e.used = x.b.no; x.hits.push(e); if (!x.way) x.way = way; };
@@ -147,6 +147,61 @@ function reconcile(bookings, ledger, prev) {
   const count = s => res.filter(x => x.state === s).length;
   return { from, to, rows: res, extra, earlier, reversed, payments, later, back, watch, carry, totals, count: { all: res.length, ok: count('مطابق'), late: count('سُويت لاحقاً'), diff: count('فرق مبلغ'), missing: count('لم تقيد'), zero: count('بلا عمولة'), extra: extra.length } };
 }
+/* ---------- آخر مطابقة من ملف الإكسل: بأوراق المحاسب، أو بما صدّرناه ---------- */
+const table = (XLSX, wb, name) => XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }).map(r => r.map(v => v));
+const col = (head, re) => head.findIndex(t => re.test(t));
+function readApproved(XLSX, wb) {
+  const main = wb.SheetNames.find(n => /^المطابقة/.test(R.plain(n)));
+  if (!main) fail('هذا ليس ملف مطابقة بوكينج: لا توجد فيه ورقة «المطابقة»');
+  const L = table(XLSX, wb, main), h = L[0].map(R.norm);
+  const c = { no: col(h, /^رقم الحجز/), guest: col(h, /^اسم الضيف/), place: col(h, /^البنايه/), arrive: col(h, /الوصول/), leave: col(h, /المغادره/), fee: col(h, /^عموله بو/), sys: col(h, /^عموله النظام/), state: col(h, /^حاله/), note: col(h, /^ملاحظات/) };
+  if ([c.no, c.arrive, c.fee, c.state, c.note].some(x => x < 0)) fail('لم أعرف أعمدة ورقة المطابقة');
+  const from = [], used = new Map(), pending = [], waits = [];
+  // المفتاح رقم القيد والمبلغ فقط: اسم الحساب في الملف قد يختلف عنه في السجل
+  const take = (src, doc, net) => { doc = R.plain(doc).toUpperCase(); if (!/^JV/.test(doc) || !net) return; const k = doc + '|*|' + net; src.set(k, (src.get(k) || 0) + 1); };
+  const a = new Map(), b = new Map(), x = new Map();
+  let fees = 0, system = 0, i = 1;
+  for (; i < L.length; i++) {
+    const r = L[i], no = R.plain(r[c.no]).replace(/\D/g, ''); if (no.length < 8) break;
+    const fee = money(r[c.fee]) || 0, arrive = when(r[c.arrive]), note = R.plain(r[c.note]), settled = /تمت التسويه|تمت التسوية/.test(note);
+    if (arrive === null) fail('تاريخ وصول غير مفهوم في ورقة المطابقة، السطر ' + (i + 1));
+    from.push(arrive); fees += fee; system += money(r[c.sys]) || 0;
+    const jv = note.match(/بالقيد (JV[A-Z]*\d+)/i); if (settled && jv) take(a, jv[1], r2(fee));
+    if (!settled && R.norm(r[c.state]) === R.norm('غير مطابق') && fee) pending.push({ key: 'm' + no, kind: 'missing', no, guest: R.plain(r[c.guest]), place: R.plain(r[c.place]), fee, month: arrive, arrive, leave: when(r[c.leave]), need: r2(fee), way: 'fee' });
+  }
+  if (!from.length) fail('ورقة المطابقة لا تحتوي حجوزات');
+  const first = Math.min(...from), last = Math.max(...from), cutoff = monthEnd(last);
+  const wait = (doc, date, name, net, memo) => { if (net < 0 && WAIT.test(R.norm(memo))) waits.push({ doc, date, name, net, memo }); };
+  // قيود العمولة بلا حجز، أسفل الورقة
+  const top = L.findIndex((r, k) => k >= i && r.map(R.norm).some(t => /^التسويه/.test(t)));
+  if (top >= 0) {
+    const e = L[top].map(R.norm), d = { doc: col(e, /^رقم القيد/), date: col(e, /^تاريخ/), name: col(e, /^اسم العميل/), net: col(e, /^عموله/), memo: col(e, /^نص القيد/), how: col(e, /^التسويه/) };
+    for (let k = top + 1; k < L.length; k++) {
+      const r = L[k], doc = R.plain(r[d.doc]); if (!/^JV/i.test(doc)) break;
+      const net = money(r[d.net]) || 0, how = R.plain(r[d.how]), name = R.plain(r[d.name]), jv = how.match(/بالقيد (JV[A-Z]*\d+)/i), on = when((how.match(/بتاريخ (\d{1,2}[\/.]\d{1,2}[\/.]\d{4})/) || [])[1]);
+      if (jv) { take(x, jv[1], -net); wait(jv[1], on === null ? cutoff + 1 : on, name, -net, how); }
+      else pending.push({ key: 'x' + [doc, name, net].join('|'), kind: 'extra', sig: [doc, name, net].join('|'), need: net, doc, date: when(r[d.date]), name, guest: name, ref: contract(r[d.memo]), place: '', month: when(r[d.date]) || last, way: '' });
+    }
+  }
+  // قيود الأشهر: ما كان بعد نهاية الشهر استُهلك، والعكس المؤقت يبقى تحت المتابعة
+  const other = wb.SheetNames.find(n => /تسويات/.test(R.plain(n)));
+  if (other) {
+    let d = null;
+    table(XLSX, wb, other).forEach(r => {
+      const t = r.map(R.norm);
+      if (t.some(v => /^رقم القيد/.test(v))) { d = { doc: col(t, /^رقم القيد/), date: col(t, /^التاريخ/), name: col(t, /^العميل/), up: col(t, /^زياده/), down: col(t, /^نقص/), memo: col(t, /^نص القيد/) }; return; }
+      if (!d || !/^JV/i.test(R.plain(r[d.doc]))) return;
+      const date = when(r[d.date]), net = (money(r[d.up]) || 0) - (money(r[d.down]) || 0), doc = R.plain(r[d.doc]);
+      if (date !== null && date > cutoff) take(b, doc, net);
+      wait(doc, date, R.plain(r[d.name]), net, R.plain(r[d.memo]));
+    });
+  }
+  // القيد الواحد قد يُذكر في أكثر من موضع، فنأخذ أكبر عدد ظهر فيه لا المجموع
+  [a, b, x].forEach(m => m.forEach((n, k) => used.set(k, Math.max(used.get(k) || 0, n))));
+  const list = []; used.forEach((n, k) => { for (let j = 0; j < n; j++) list.push(k); });
+  const seen = new Set();
+  return { cutoff, from: first, to: last, bankBal: fees, bookBal: system, count: from.length, used: list, pending, waits: waits.filter(w => { const k = w.doc + '|' + w.net; if (seen.has(k)) return false; seen.add(k); return true; }) };
+}
 /* ---------- قيد التسوية ---------- */
 const AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const parts = n => { const d = new Date(n * 864e5); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() }; };
@@ -209,6 +264,6 @@ function record(res, items) {
   const waits = res.watch.map(e => ({ doc: e.doc, date: e.date, name: e.name, memo: e.memo, net: e.net }));
   return { used, pending, waits };
 }
-const api = { readReport, reconcile, likeness, when, plan, journal, record, sig, monthName, monthEnd, WHY, NAMES, TOL };
+const api = { shortPlace, readApproved, readReport, reconcile, likeness, when, plan, journal, record, sig, monthName, monthEnd, WHY, NAMES, TOL };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Booking = api;
 })(typeof self !== 'undefined' ? self : this);

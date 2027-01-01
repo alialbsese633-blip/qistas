@@ -41,4 +41,17 @@ is('الفرق الذي لم يُقيد يبقى', B.plan(nx).map(x => [x.kind, 
 is('عكس مؤقت تحت المتابعة', nx.watch.map(e => e.doc), ['N2']);
 is('ويبقى محفوظاً للشهر الذي بعده', B.reconcile([bk('8888888888', 'Later', 62, 1)], [], B.record(nx, B.plan(nx))).watch.map(e => e.doc), ['N2']);
 is('اسم الشهر ونهايته', [B.monthName(D), B.monthEnd(D) - D], ['نوفمبر 2026', 29]);
-console.log('نجح ' + ok + '، فشل ' + bad); process.exit(bad ? 1 : 0);
+/* أسماء البنايات بالشكلين */
+is('اسم البناية', ['فرع أول - نسائم صلاله للأجنحة Nassayem Salalah', 'نسائم الفرع الثاني - Nassayem Second', 'نسائم صلالة الوسطى - Nassayem Center'].map(B.shortPlace), ['فرع أول', 'الفرع الثاني', 'صلالة الوسطى']);
+/* قراءة آخر مطابقة من ملف الإكسل الذي نصدّره */
+const S = require('../app/booking-sheet.js'), X = require('../app/lib/xlsx-0.20.3.min.js'), Excel = require('../app/lib/exceljs-4.4.0.min.js');
+(async () => {
+  const L = [jv('JV01', 0, 'CUS1 Salim Demo', 2.13), jv('JV02', 31, 'CUS2 Rolf Test', 17.47, 'حجز بوكنج رقم 3333333333'), jv('JV03', 5, 'CUS3 Ghost Person', 5.5), jv('JV04', 6, 'CUS4 Undone', 3), jv('JV05', 32, 'CUS4 Undone', -3, 'عكس (قيد JV04) لحين رد بوكنج')];
+  const R1 = B.reconcile([bk('1111111111', 'Salim Demo', 0, 2.125), bk('3333333333', 'Rolf Test', 8, 17.465), bk('4444444444', 'Nobody Here', 9, 4)], L);
+  const b = B.readApproved(X, X.read(await S.matching(Excel, R1, L, [['رقم الحجز']]).xlsx.writeBuffer(), { raw: true }));
+  is('الأساس: التاريخ والعدد', [b.cutoff - D, b.count], [29, 3]);
+  is('ما استُهلك بعد الشهر', b.used.sort(), ['JV02|*|17470', 'JV05|*|-3000']);
+  is('المعلق', b.pending.map(p => [p.kind, p.need]), [['missing', 4000], ['extra', 5500]]);
+  is('بانتظار الرد', b.waits.map(w => [w.doc, w.net]), [['JV05', -3000]]);
+  console.log('نجح ' + ok + '، فشل ' + bad); process.exit(bad ? 1 : 0);
+})();

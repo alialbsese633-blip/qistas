@@ -26,7 +26,7 @@ try {
 
 const R = window.InterRead, B = window.Booking, S = window.BookingSheet;
 const money = n => '<span class="num' + (n < 0 ? ' neg' : '') + '">' + R.money(n) + '</span>', day = n => (n == null ? '' : '<span class="num">' + R.fmtDay(n) + '</span>');
-const F = [{}, {}]; let res = null, tab = '', choice = {}, when = null;
+const F = [{}, {}]; let res = null, tab = '', choice = {}, when = null, sheet = null; // sheet: آخر مطابقة من ملف إكسل لم تُثبّت بعد
 const LABEL = ['تقرير الحجوزات من بوكينج', 'سجل «مستحقات موقع بوكينج» من نتسويت'];
 const HINT = ['من موقع بوكينج: تقرير الحجوزات للشهر، وفيه رقم الحجز والعمولة', 'من نتسويت: افتح الحساب ثم Register وصدّره. خذه حتى بعد نهاية الشهر لتظهر التسويات'];
 
@@ -35,7 +35,9 @@ const before = from => history.filter(h => h.cutoff < from);
 const covered = () => res && history.some(h => h.cutoff >= res.from);
 function run() {
   res = null; if (!F[0].rows || !F[1].rows) return;
-  const base = before(Math.min(...F[0].rows.map(r => r.arrive))), last = base[base.length - 1];
+  const from = Math.min(...F[0].rows.map(r => r.arrive)); let base = before(from);
+  if (!history.length && sheet && sheet.cutoff < from) base = [sheet];
+  const last = base[base.length - 1];
   res = B.reconcile(F[0].rows, F[1].rows, last && { used: base.flatMap(h => h.used || []), pending: last.pending || [], waits: last.waits || [] });
   res.last = last || null;
 }
@@ -62,7 +64,12 @@ const box = i => '<button class="face ' + (i ? 'bank' : 'book') + '" data-a="fil
 function baseCard() {
   if (!company) return '';
   const last = history[history.length - 1];
-  if (!last) return '<div class="digest part"><p><b>لم تُعتمد مطابقة بوكينج لهذه الشركة بعد.</b> ارفع ملفي آخر شهر تمت مطابقته، ثم اضغط «اعتماد المطابقة» ليصير الأساس.</p></div>';
+  if (!last) {
+    const up = '<button class="btn' + (sheet ? '' : ' main') + '" data-a="base">' + (sheet ? 'تغيير الملف' : 'ارفع آخر مطابقة (ملف الإكسل)') + '</button>', bad = sheetError ? '<div class="err" role="alert">' + esc(sheetError) + '</div>' : '';
+    if (!sheet) return '<div class="digest part"><p><b>لم تُثبّت مطابقة بوكينج سابقة لهذه الشركة.</b> ارفع ملف آخر مطابقة تمت، ليكون الأساس الذي نكمل من بعده.</p><p class="row">' + up + '</p>' + bad + '</div>';
+    const may = saved() ? store.can.approve : me.level === 'admin';
+    return '<div class="digest full"><p><b>آخر مطابقة في الملف حتى ' + R.fmtDay(sheet.cutoff) + '</b>: ' + sheet.count + ' حجزاً، ' + (sheet.pending.length ? 'بقي معلقاً ' + sheet.pending.length : 'لم يبق شيء معلق') + (sheet.waits.length ? '، وبانتظار رد بوكينج ' + sheet.waits.length : '') + '.</p><p>اسحب الآن: تقرير حجوزات ' + B.monthName(sheet.cutoff + 1) + '، وسجل الحساب من ' + R.fmtDay(sheet.cutoff + 1) + ' حتى اليوم.</p><p class="row">' + (may ? '<button class="btn main" data-a="pin"' + (saving ? ' disabled' : '') + '>ثبّتها أساساً</button>' : '<span>تثبيتها لمن له صلاحية الاعتماد.</span>') + up + '</p>' + bad + '</div>';
+  }
   return '<div class="digest full"><p><b>آخر مطابقة معتمدة حتى ' + R.fmtDay(last.cutoff) + '</b>، اعتمدها ' + esc(last.summary.by) + '، ' + esc(last.summary.at) + (last.pending.length ? '. بقي معلقاً ' + last.pending.length : '، ولم يبق شيء معلق') + '.</p><p>اسحب الآن: تقرير حجوزات ' + B.monthName(last.cutoff + 1) + '، وسجل الحساب من ' + R.fmtDay(last.cutoff + 1) + ' حتى اليوم.</p>' +
     (store.can.approve ? '<p><button class="link" data-a="undo">إلغاء اعتماد ' + B.monthName(last.cutoff) + '</button></p>' : '') + '</div>';
 }
@@ -74,6 +81,34 @@ function followUp() {
     W.map(e => line('بانتظار رد بوكينج: ' + esc(e.name), 'عمولة ' + R.money(-e.net) + ' عُكست مؤقتاً بالقيد ' + esc(e.doc) + ' بتاريخ ' + R.fmtDay(e.date) + '. إذا أضافها بوكينج فأعد قيدها')).join('') + '</ul></div>';
 }
 
+/* ---------- رفع آخر مطابقة وتثبيتها ---------- */
+let sheetError = '';
+async function readBase(file) {
+  sheet = null; sheetError = '';
+  try { let wb; try { wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { raw: true }); } catch (e) { throw new Error('تعذّر فتح الملف. تأكد أنه ملف إكسل صحيح'); } sheet = B.readApproved(XLSX, wb); }
+  catch (e) { sheetError = file.name + ': ' + e.message; }
+  run(); if (res) { choice = {}; when = null; }
+  render();
+}
+/* أول حفظ للشركة يضيف خانة بوكينج في القاعدة */
+async function enable() {
+  if (saved()) return;
+  const L = (await Api.call('home')).companies.map(c => (c.code === co && !c.banks.some(b => b.id === 'booking') ? Object.assign({}, c, { banks: c.banks.concat({ id: 'booking', name: 'مطابقة بوكينج' }) }) : c));
+  company = (await Api.call('saveCompanies', { companies: L })).companies.find(c => c.code === co);
+  await openStore();
+}
+const sign = left => ({ left, odd: 0, by: me.name, at: new Date().toLocaleDateString('en-GB') });
+async function pinBase() {
+  if (!sheet || !confirm('تثبيت مطابقة ' + B.monthName(sheet.cutoff) + ' أساساً؟' + (saved() ? '' : '\nسيُفعّل حفظ مطابقة بوكينج لهذه الشركة.'))) return;
+  saving = true; render();
+  try {
+    await enable();
+    if (history.length) throw new Error('توجد مطابقة محفوظة من قبل. أعد تحميل الصفحة');
+    const { count, ...base } = sheet;
+    await window.Store.approve(Object.assign(base, { summary: sign(base.pending.length) }), R.iso(sheet.cutoff));
+    await openStore(); sheet = null;
+  } finally { saving = false; run(); render(); }
+}
 /* ---------- قيد التسوية ---------- */
 const WAYS = { missing: [['fee', 'تُقيد عمولة'], ['staff', 'تُحمّل على موظف'], ['skip', 'لا تقيد الآن']], diff: [['fee', 'تُقيد تسوية الفرق'], ['skip', 'لا تقيد الآن']], extra: [['', 'اختر سبب العكس'], ['return', 'مرتجع على العقد'], ['noshow', 'عدم حضور بالخطأ، بانتظار رد بوكينج'], ['dup', 'مقيدة مرتين'], ['cancel', 'غير موجود في تقرير بوكينج'], ['other', 'سبب آخر'], ['skip', 'لا يُعكس']] };
 const pick = (it, k) => (choice[it.key] && choice[it.key][k] !== undefined ? choice[it.key][k] : it[k] || '');
@@ -139,13 +174,9 @@ async function approve() {
   if (!confirm('اعتماد مطابقة بوكينج حتى ' + R.fmtDay(cut) + '؟' + (items.length ? '\nبنود لم تُقيد بعد: ' + items.length + '. ستُحفظ معلقة.' : '') + (saved() ? '' : '\nسيُفعّل حفظ مطابقة بوكينج لهذه الشركة.'))) return;
   saving = true; render();
   try {
-    if (!saved()) {
-      const L = (await Api.call('home')).companies.map(c => (c.code === co && !c.banks.some(b => b.id === 'booking') ? Object.assign({}, c, { banks: c.banks.concat({ id: 'booking', name: 'مطابقة بوكينج' }) }) : c));
-      company = (await Api.call('saveCompanies', { companies: L })).companies.find(c => c.code === co);
-      await openStore();
-    }
+    await enable();
     const rec = B.record(res, items), t = res.totals;
-    const st = { cutoff: cut, from: res.from, to: res.to, bankBal: t.booking, bookBal: t.system, used: rec.used, pending: rec.pending, waits: rec.waits, summary: { left: rec.pending.length, odd: 0, by: me.name, at: new Date().toLocaleDateString('en-GB') } };
+    const st = { cutoff: cut, from: res.from, to: res.to, bankBal: t.booking, bookBal: t.system, used: rec.used, pending: rec.pending, waits: rec.waits, summary: sign(rec.pending.length) };
     await window.Store.approve(st, R.iso(cut));
     await openStore();
     alert('حُفظت المطابقة. المطابقة القادمة تبدأ من ' + R.fmtDay(cut + 1));
@@ -157,7 +188,8 @@ async function undo() {
   await openStore(); run(); render();
 }
 const choose = i => { const n = document.createElement('input'); n.type = 'file'; n.accept = '.xls,.xlsx,.csv,.html,.htm'; n.onchange = () => n.files[0] && read(i, n.files[0]); n.click(); };
-const ACT = { file: t => choose(+t.dataset.i), tab: t => { tab = t.dataset.t; render(); }, excel: matching, entry: entryFile, approve, undo };
+const chooseBase = () => { const n = document.createElement('input'); n.type = 'file'; n.accept = '.xlsx,.xls'; n.onchange = () => n.files[0] && readBase(n.files[0]); n.click(); };
+const ACT = { base: chooseBase, pin: pinBase, file: t => choose(+t.dataset.i), tab: t => { tab = t.dataset.t; render(); }, excel: matching, entry: entryFile, approve, undo };
 document.addEventListener('click', async e => { const t = e.target.closest('[data-a]'); if (!t || !ACT[t.dataset.a]) return; try { await ACT[t.dataset.a](t); } catch (x) { alert('لم تكتمل العملية: ' + x.message); } });
 document.addEventListener('change', e => {
   const t = e.target, f = t.dataset && t.dataset.f; if (!f) return;
