@@ -654,6 +654,13 @@ function run(input, feeBy) {
   }
   B.concat(K).filter(r => !r.g).forEach(r => add('open', r.side === 'bank' ? [r] : [], r.side === 'book' ? [r] : [], 'open', ''));
 
+  /* قيد يصحح فرقاً في بند مطابق (بيانه فيه كلمة «فرق» ومبلغه يساوي الفرق) يُضم إلى ذلك البند */
+  groups.filter(g => g.type === 'open' && !g.bank.length && g.book.length === 1 && /فرق/.test(g.book[0].memo)).forEach(o => {
+    const k = o.book[0], c = groups.filter(g => g !== o && g.type !== 'prior' && g.bank.length && g.book.length && Math.abs(sum(g.bank) - sum(g.book) - k.amt) <= TOL && Math.abs(k.amt) > TOL);
+    if (c.length !== 1) return;
+    c[0].book.push(k); k.g = c[0]; c[0].why += '، وصُحح الفرق بالسند ' + k.num; groups.splice(groups.indexOf(o), 1);
+  });
+
   /* ---------- الأثر حتى تاريخ الإقفال ---------- */
   const upto = l => l.filter(r => r.date <= cutoff && !r.pre);
   groups.forEach((g, i) => {
@@ -814,6 +821,35 @@ function readAccountant(XLSX, wb, name) {
   return state;
 }
 
-const api = { readAccountant, PROFILE, detect, readBank, mergeBank, readBook, reconcile, approve, milli, day, iso, fromIso, fmtDay, sum, TOL, VISA_TID, LINK_TID };
+/* التحقق من القيود بعد إدخالها: ما كان ناقصاً في النتيجة القديمة، وأين صار في النتيجة الجديدة */
+function verify(old, now, oldBook, newBook) {
+  const C = old.cutoff, had = new Set(oldBook.rows.map(r => r.id)), has = new Set(newBook.rows.map(r => r.id));
+  const of = new Map(); now.groups.forEach(g => g.bank.forEach(r => of.set(r.id, g)));
+  // فرق في بند مطابق: البنك غير الدفاتر بأكثر من التقريب
+  const off = g => g.bank.length && g.book.length && !g.timing && g.type !== 'prior' && g.type !== 'reversal' && Math.abs(g.diff) > (g.type === 'single' ? 50 : TOL);
+  const open = g => !g || g.type === 'charges' || (g.type === 'open' && !g.book.length);
+  const missing = g => !g.future && g.bank.length && (open(g) || off(g));
+  const done = [], left = [], wrong = [];
+  old.groups.filter(missing).forEach(g => {
+    const rows = g.bank.filter(r => r.date <= C || g.type !== 'charges'), gs = [...new Set(rows.map(r => of.get(r.id)))], fix = !!off(g);
+    const item = { type: g.type, fix, rows, amt: fix ? g.diff : sum(rows), date: Math.max.apply(null, rows.map(r => r.date)) };
+    const ks = [...new Set(gs.reduce((l, x) => l.concat(x ? x.book : []), []))].filter(k => !had.has(k.id) && !k.carriedDiff);
+    Object.assign(item, { books: ks, late: ks.filter(k => k.date > C).length });
+    if (gs.some(open)) { const rest = rows.filter(r => open(of.get(r.id))); left.push(Object.assign(item, { amt: g.type === 'charges' ? sum(rest) : item.amt, part: rest.length < rows.length })); return; }
+    const bad = gs.filter(off);
+    if (!bad.length) done.push(item);
+    else if (ks.length) wrong.push(Object.assign(item, { diff: bad.reduce((s, x) => s + x.diff, 0) }));
+    else left.push(item);
+  });  const free = new Set(); now.groups.forEach(g => { if (!g.bank.length && g.type !== 'reversal' && g.type !== 'prior') g.book.forEach(k => free.add(k.id)); });
+  const added = newBook.rows.filter(k => !had.has(k.id)), near = (a, b) => Math.abs(a - b) <= TOL;
+  const amounts = done.concat(wrong).map(x => x.amt);
+  // قيد جديد لا يقابله شيء في البنك: يهمنا ما كان داخل الفترة، وما بعدها فقط إن كرر مبلغاً عولج
+  const extra = added.filter(k => free.has(k.id)).map(k => ({ k, dup: amounts.some(a => near(a, k.amt)) })).filter(x => x.k.date <= C || x.dup);
+  left.forEach(x => { x.close = x.fix ? null : extra.map(e => e.k).find(k => !near(k.amt, x.amt) && Math.abs(k.amt - x.amt) <= Math.max(1000, Math.abs(x.amt) * 0.05)) || null; });
+  const lo = Math.min.apply(null, newBook.rows.map(k => k.date)); // سجل يبدأ من تاريخ لاحق لا يعني أن ما قبله حُذف
+  const removed = oldBook.rows.filter(k => k.date <= C && k.date >= lo && !has.has(k.id));
+  return { cutoff: C, done, left, wrong, extra, removed, added: added.length, late: done.reduce((s, x) => s + x.late, 0), ok: !left.length && !wrong.length && !extra.length && !removed.length && Math.abs(now.unexplained) <= 50 };
+}
+const api = { readAccountant, PROFILE, detect, readBank, mergeBank, readBook, reconcile, approve, verify, milli, day, iso, fromIso, fmtDay, sum, TOL, VISA_TID, LINK_TID };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);
