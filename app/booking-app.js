@@ -44,7 +44,7 @@ function run() {
 async function read(i, file) {
   const f = F[i] = { name: file.name };
   try {
-    let wb; try { wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { raw: true }); } catch (e) { throw new Error('تعذّر فتح الملف. تأكد أنه ملف إكسل صحيح'); }
+    let wb; try { f.bytes = new Uint8Array(await file.arrayBuffer()); wb = XLSX.read(f.bytes, { raw: true }); } catch (e) { throw new Error('تعذّر فتح الملف. تأكد أنه ملف إكسل صحيح'); }
     if (!i) { f.rows = B.readReport(XLSX, wb); f.matrix = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); f.say = f.rows.length + ' حجزاً، الوصول من ' + R.fmtDay(Math.min(...f.rows.map(r => r.arrive))) + ' إلى ' + R.fmtDay(Math.max(...f.rows.map(r => r.arrive))); }
     else {
       const x = R.read(XLSX, wb, { cur: 'عماني' }); if (!x.ok) throw new Error(x.problems ? 'لم نقرأ السجل كاملاً. ' + x.problems.slice(0, 5).map(p => (p.line ? 'السطر ' + p.line + ': ' : '') + p.why).join('، ') : 'هذا ليس سجل Register من نتسويت');
@@ -124,7 +124,7 @@ function entryPanel(items, J) {
   return '<div class="why"><header><h3>قيد تسوية بوكينج</h3><span>' + items.length + ' بند</span></header><ul class="entries">' + items.map(row).join('') + '</ul>' +
     '<div class="entry-foot"><label>تاريخ القيد<input type="date" data-f="date" value="' + R.iso(when) + '"></label><div>مدين ' + money(J.dr) + ' · دائن ' + money(J.cr) + '</div>' +
     (J.need.length ? '<p class="miss">قبل التصدير: ' + esc(J.need.map(n => n.say + ' (' + n.it.guest + ')').join('، ')) + '</p>' : '') +
-    '<button class="btn main" data-a="entry"' + (J.need.length || !J.lines.length ? ' disabled' : '') + '>تصدير قيد التسوية</button></div></div>';
+    '<button class="btn main" data-a="month"' + (J.need.length ? ' disabled' : '') + '>تصدير ملف الشهر (ZIP)</button></div></div>';
 }
 function approveBar(items) {
   if (!company) return '<p class="foot">لحفظ المطابقة والمتابعة من بعدها، افتح بوكينج من صفحة الشركة.</p>';
@@ -153,21 +153,18 @@ function result() {
     '<nav class="tabs" role="tablist">' + TABS.map(x => '<button role="tab" data-a="tab" data-t="' + x[0] + '" aria-selected="' + (tab === x[0]) + '">' + x[1] + '<em>' + listOf(x[0]).length + '</em></button>').join('') + '</nav><div class="pane">' + (!L.length ? '<p class="empty">لا يوجد شيء هنا.</p>' : L[0].b ? bookingTable(L) : entryTable(L)) + '</div>';
 }
 function render() {
-  acts.innerHTML = res ? '<button class="btn main" data-a="excel">تصدير المطابقة</button>' : '';
+  acts.innerHTML = res ? '<button class="btn main" data-a="month">تصدير ملف الشهر (ZIP)</button>' : '';
   app.innerHTML = '<div class="start"><h2>مطابقة بوكينج</h2><p class="lead">ارفع الملفين كما صدّرتهما. تُقرأ داخل جهازك' + (company ? '، ولا يُحفظ في القاعدة إلا ما تعتمده.' : '، ولا يُحفظ منها شيء: احفظ النتيجة بتصديرها إلى إكسل.') + '</p>' + baseCard() + '<div class="faces">' + box(0) + box(1) + '</div>' + F.map(f => (f.err ? '<div class="err" role="alert"><b>' + esc(f.name) + '</b>\n' + esc(f.err) + '</div>' : '')).join('') + (res ? result() : '') + '</div>';
 }
 
 /* ---------- التصدير والاعتماد ---------- */
-async function download(make, name) {
+async function month() {
+  const J = B.journal(B.plan(res), choice);
+  if (J.need.length) return alert('قبل التصدير: ' + J.need.map(n => n.say + ' (' + n.it.guest + ')').join('، '));
   if (!window.ExcelJS) await load('app/lib/exceljs-4.4.0.min.js');
-  const data = await make(window.ExcelJS).xlsx.writeBuffer(), a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
-const matching = () => download(X => S.matching(X, res, F[1].rows, F[0].matrix), 'مطابقة بوكينج لشهر ' + B.monthName(res.to) + '.xlsx');
-function entryFile() {
-  const J = B.journal(B.plan(res), choice), d = R.fmtDay(when).replace(/\//g, '-');
   const meta = { company: F[1].sub || (company ? company.full : ''), date: when, month: res.to, period: new Date(when * 864e5).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }) };
-  return download(X => S.entry(X, J, meta), 'قيد_تسوية_بوكنج_' + d + '.xlsx');
+  const P = await S.pack(window.ExcelJS, { res, ledger: F[1].rows, report: F[0].matrix, journal: J, meta, files: F.map(f => ({ name: f.name, data: f.bytes })) });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([P.data], { type: 'application/zip' })); a.download = P.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 async function approve() {
   const items = B.plan(res), cut = B.monthEnd(res.to);
@@ -189,7 +186,7 @@ async function undo() {
 }
 const choose = i => { const n = document.createElement('input'); n.type = 'file'; n.accept = '.xls,.xlsx,.csv,.html,.htm'; n.onchange = () => n.files[0] && read(i, n.files[0]); n.click(); };
 const chooseBase = () => { const n = document.createElement('input'); n.type = 'file'; n.accept = '.xlsx,.xls'; n.onchange = () => n.files[0] && readBase(n.files[0]); n.click(); };
-const ACT = { base: chooseBase, pin: pinBase, file: t => choose(+t.dataset.i), tab: t => { tab = t.dataset.t; render(); }, excel: matching, entry: entryFile, approve, undo };
+const ACT = { base: chooseBase, pin: pinBase, file: t => choose(+t.dataset.i), tab: t => { tab = t.dataset.t; render(); }, month, approve, undo };
 document.addEventListener('click', async e => { const t = e.target.closest('[data-a]'); if (!t || !ACT[t.dataset.a]) return; try { await ACT[t.dataset.a](t); } catch (x) { alert('لم تكتمل العملية: ' + x.message); } });
 document.addEventListener('change', e => {
   const t = e.target, f = t.dataset && t.dataset.f; if (!f) return;

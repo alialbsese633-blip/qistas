@@ -113,6 +113,34 @@ function matching(ExcelJS, res, ledger, report) {
   block(t + 3, 'قيود بعد نهاية الشهر تخص ' + month.split(' ')[0] + ' (تسوية مشاكل المطابقة)', after);
   return W;
 }
-const api = { entry, matching };
+/* ---------- ملف ZIP: يجمع ملفات الشهر دون ضغط، وأسماؤها بالعربي ---------- */
+const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc32 = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function zip(files, now) {
+  const d = now || new Date(), time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), day = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const out = [], list = []; let at = 0;
+  const block = (sizes, values) => { const b = new Uint8Array(sizes.reduce((s, n) => s + n, 0)), v = new DataView(b.buffer); let p = 0; sizes.forEach((n, i) => { if (n === 2) v.setUint16(p, values[i], true); else v.setUint32(p, values[i], true); p += n; }); return b; };
+  files.forEach(f => {
+    const name = new TextEncoder().encode(f.name), data = new Uint8Array(f.data), crc = crc32(data);
+    // 0x800: الاسم بترميز UTF-8
+    out.push(block([4, 2, 2, 2, 2, 2, 4, 4, 4, 2, 2], [0x04034b50, 20, 0x800, 0, time, day, crc, data.length, data.length, name.length, 0]), name, data);
+    list.push(block([4, 2, 2, 2, 2, 2, 2, 4, 4, 4, 2, 2, 2, 2, 2, 4, 4], [0x02014b50, 20, 20, 0x800, 0, time, day, crc, data.length, data.length, name.length, 0, 0, 0, 0, 0, at]), name);
+    at += 30 + name.length + data.length;
+  });
+  const size = list.reduce((s, b) => s + b.length, 0);
+  const all = out.concat(list, [block([4, 2, 2, 2, 2, 4, 4, 2], [0x06054b50, 0, 0, files.length, files.length, size, at, 0])]);
+  const z = new Uint8Array(all.reduce((s, b) => s + b.length, 0)); let p = 0; all.forEach(b => { z.set(b, p); p += b.length; });
+  return z;
+}
+/* ملفات الشهر: الأصلان كما رُفعا، ثم قيد التسوية (إن لزم) وكشف المطابقة */
+async function pack(ExcelJS, { res, ledger, report, journal, meta, files }) {
+  const month = B.monthName(res.to), ext = n => (String(n).match(/\.[a-z0-9]+$/i) || ['.xlsx'])[0].toLowerCase(), list = [];
+  list.push({ name: '1- الحجوزات من بوكينج ' + month + ext(files[0].name), data: files[0].data });
+  list.push({ name: '2- سجل مستحقات بوكينج من نتسويت ' + month + ext(files[1].name), data: files[1].data });
+  if (journal.lines.length) list.push({ name: '3- قيد تسوية بوكنج ' + R.fmtDay(meta.date).replace(/\//g, '-') + '.xlsx', data: await entry(ExcelJS, journal, meta).xlsx.writeBuffer() });
+  list.push({ name: (journal.lines.length ? '4' : '3') + '- مطابقة بوكينج لشهر ' + month + '.xlsx', data: await matching(ExcelJS, res, ledger, report).xlsx.writeBuffer() });
+  return { name: 'مطابقة بوكينج شهر ' + month + '.zip', files: list, data: zip(list) };
+}
+const api = { entry, matching, zip, pack };
 if (node) module.exports = api; else root.BookingSheet = api;
 })(typeof self !== 'undefined' ? self : this);
